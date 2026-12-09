@@ -15,6 +15,8 @@ struct AccountsView: View {
     @State private var adding: AssetCategory?
     @State private var editing: Account?
     @State private var showArchived = false
+    /// 現金與存款頁的分組方式（依類型或依幣別），記住上次的選擇
+    @AppStorage("cashGrouping") private var cashGrouping: CashGrouping = .type
 
     var body: some View {
         Group {
@@ -187,11 +189,24 @@ struct AccountsView: View {
         } else if cat == .cash, !items.isEmpty {
             // 現金與存款分成子分類（銀行、交易所與穩定幣、現鈔與儲值）：
             // 子分類是一列，底下縮排列出它的帳戶，和股票頁的持股一樣
+            // 也可以改成依幣別分組，看每種貨幣各有多少
             Section {
-                ForEach(CashGroup.allCases.filter { g in items.contains { $0.resolvedCashGroup == g } }) { g in
-                    let group = items.filter { $0.resolvedCashGroup == g }
-                    CashGroupRow(group: g, accounts: group, snapshot: latest, previous: prev)
-                    accountRows(group, latest: latest, prev: prev, indent: 48)
+                switch cashGrouping {
+                case .type:
+                    ForEach(CashGroup.allCases.filter { g in items.contains { $0.resolvedCashGroup == g } }) { g in
+                        let group = items.filter { $0.resolvedCashGroup == g }
+                        CashGroupRow(kind: .type(g), accounts: group, snapshot: latest, previous: prev)
+                        accountRows(group, latest: latest, prev: prev, indent: 48)
+                    }
+                case .currency:
+                    ForEach(Currency.allCases.filter { c in items.contains { $0.currency == c } }) { c in
+                        // 同一種貨幣裡，銀行排前面、交易所其次、現鈔最後
+                        let order = CashGroup.allCases
+                        let group = items.filter { $0.currency == c }
+                            .sorted { order.firstIndex(of: $0.resolvedCashGroup)! < order.firstIndex(of: $1.resolvedCashGroup)! }
+                        CashGroupRow(kind: .currency(c), accounts: group, snapshot: latest, previous: prev)
+                        accountRows(group, latest: latest, prev: prev, indent: 48)
+                    }
                 }
                 Button {
                     adding = cat
@@ -201,10 +216,19 @@ struct AccountsView: View {
                 }
                 .buttonStyle(.borderless)
             } header: {
-                if let prev {
-                    Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
-                        .textCase(nil)
+                HStack {
+                    if let prev {
+                        Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
+                    }
+                    Spacer()
+                    Picker("分組", selection: $cashGrouping.animation(.snappy)) {
+                        ForEach(CashGrouping.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
+                .textCase(nil)
             }
         } else {
             Section {
@@ -446,10 +470,23 @@ private struct CategoryOverview: View {
     }
 }
 
-/// 現金分頁裡的子分類列：和股票頁的「台股」「美股」一樣，底下縮排列出帳戶
+/// 現金與存款頁的分組方式
+enum CashGrouping: String, CaseIterable, Identifiable {
+    case type, currency
+    var id: Self { self }
+    var title: String { self == .type ? "類型" : "幣別" }
+}
+
+/// 現金分頁裡的子分類列：和股票頁的「台股」「美股」一樣，底下縮排列出帳戶。
+/// 依類型時是銀行／交易所／現鈔；依幣別時是每種貨幣，外幣另外顯示原幣合計
 private struct CashGroupRow: View {
+    enum Kind {
+        case type(CashGroup)
+        case currency(Currency)
+    }
+
     @Environment(\.portfolio) private var store
-    let group: CashGroup
+    let kind: Kind
     let accounts: [Account]
     let snapshot: Snapshot
     let previous: Snapshot?
@@ -459,16 +496,25 @@ private struct CashGroupRow: View {
         let old = previous.map { p in accounts.reduce(0) { $0 + store.value(of: $1, in: p) } }
         let cash = store.total(.cash, in: snapshot)
         HStack(spacing: 12) {
-            Image(systemName: group.symbol)
-                .font(.title3)
+            badge
                 .foregroundStyle(.secondary)
                 .frame(width: 36, height: 36)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.title).font(.body.weight(.medium))
-                Text("\(accounts.count) 個帳戶" + (cash > 0 ? " · 佔 \((total / cash).formatted(.percent.precision(.fractionLength(0))))" : ""))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(title).font(.body.weight(.medium))
+                HStack(spacing: 0) {
+                    Text("\(accounts.count) 個帳戶")
+                    if case .currency(let c) = kind, c != .twd {
+                        Text(" · ")
+                        MoneyText(value: accounts.reduce(0) { $0 + (store.nativeValue(of: $1, in: snapshot) ?? 0) },
+                                  currency: c, digits: 0)
+                    }
+                    if cash > 0 {
+                        Text(" · 佔 \((total / cash).formatted(.percent.precision(.fractionLength(0))))")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
@@ -479,6 +525,25 @@ private struct CashGroupRow: View {
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private var title: String {
+        switch kind {
+        case .type(let g): g.title
+        case .currency(let c): c.name
+        }
+    }
+
+    /// 類型用線條圖示；幣別直接寫貨幣符號（NT$、US$、¥）
+    @ViewBuilder private var badge: some View {
+        switch kind {
+        case .type(let g):
+            Image(systemName: g.symbol).font(.title3)
+        case .currency(let c):
+            Text(c.symbol)
+                .font(.system(size: c.symbol.count > 1 ? 12 : 17, weight: .medium))
+                .monospacedDigit()
+        }
     }
 }
 
