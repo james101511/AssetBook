@@ -465,8 +465,159 @@ private struct CategoryOverview: View {
                 }
             }
             .font(.subheadline)
+
+            CategoryTrend(category: category, live: snapshot)
+                .padding(.top, 8)
         }
         .padding(.vertical, 6)
+    }
+}
+
+/// 分類合計的走勢：每個記錄日一個點（自動估值是空心點），最後接上即時估算。
+/// 點一下或拖過圖表可看那一天的金額
+private struct CategoryTrend: View {
+    @Environment(\.portfolio) private var store
+    let category: AssetCategory
+    let live: Snapshot
+
+    @State private var range: TrendRange = .all
+    @State private var selectedDate: Date?
+
+    enum TrendRange: String, CaseIterable, Identifiable {
+        case month = "1個月", quarter = "3個月", year = "1年", all = "全部"
+        var id: Self { self }
+        var days: Int? {
+            switch self {
+            case .month: 31
+            case .quarter: 92
+            case .year: 366
+            case .all: nil
+            }
+        }
+    }
+
+    private struct Point: Identifiable {
+        var id: Date { date }
+        let date: Date
+        let value: Double
+        var isAuto = false
+        var isLive = false
+    }
+
+    /// 負債畫成要繳／要還的正數
+    private func value(_ s: Snapshot) -> Double {
+        let t = store.total(category, in: s)
+        return category.isLiability ? -t : t
+    }
+
+    /// 範圍內的紀錄；起點前一筆也帶進來，線才不會從中間開始
+    private var points: [Point] {
+        let all = store.chartSnapshots
+        var inRange = all
+        if let days = range.days, let end = all.last?.date,
+           let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: end) {
+            inRange = all.filter { $0.date >= cutoff }
+            if let before = all.last(where: { $0.date < cutoff }) { inRange.insert(before, at: 0) }
+        }
+        var p = inRange.map { Point(date: $0.date, value: value($0), isAuto: store.isAuto($0)) }
+        if live.id == PortfolioStore.liveSnapshotID {
+            p.append(Point(date: live.date, value: value(live), isLive: true))
+        }
+        return p
+    }
+
+    var body: some View {
+        let pts = points
+        let color = category.tint
+        let selected = selectedDate.flatMap { d in
+            pts.min { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }
+        }
+
+        if pts.count >= 2 {
+            VStack(spacing: 10) {
+                Chart {
+                    ForEach(pts) { p in
+                        LineMark(x: .value("日期", p.date), y: .value("金額", p.value))
+                            .foregroundStyle(color)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                            .interpolationMethod(.monotone)
+                        // 有記錄是實心點；估算（自動估值、即時）是空心點
+                        if p.isAuto || p.isLive {
+                            PointMark(x: .value("日期", p.date), y: .value("金額", p.value))
+                                .symbol {
+                                    Circle().strokeBorder(color, lineWidth: 1.5)
+                                        .background(Circle().fill(Color.cardBackground))
+                                        .frame(width: 7, height: 7)
+                                }
+                        } else {
+                            PointMark(x: .value("日期", p.date), y: .value("金額", p.value))
+                                .symbolSize(28)
+                                .foregroundStyle(color)
+                        }
+                    }
+                    if let selected {
+                        RuleMark(x: .value("日期", selected.date))
+                            .foregroundStyle(Color.secondary.opacity(0.4))
+                            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                                VStack(spacing: 2) {
+                                    Text(selected.isLive ? "即時估算"
+                                         : selected.date.formatted(.dateTime.year().month(.defaultDigits).day()) + (selected.isAuto ? " 估算" : ""))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    MoneyText(value: selected.value).font(.caption.weight(.medium))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                            }
+                    }
+                }
+                .chartXSelection(value: $selectedDate)
+                .chartYScale(domain: .automatic(includesZero: false))
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                        AxisGridLine()
+                        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { v in
+                        AxisGridLine()
+                        AxisValueLabel { if let d = v.as(Double.self) { Text(store.hideAmounts ? "" : Fmt.wan(d)) } }
+                    }
+                }
+                .frame(height: 180)
+
+                HStack(spacing: 10) {
+                    Picker("範圍", selection: $range.animation(.snappy)) {
+                        ForEach(TrendRange.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    Spacer()
+                    // 這個區間的變化：切換範圍時跟著變
+                    if let first = pts.first, let last = pts.last {
+                        HStack(spacing: 6) {
+                            if category.isLiability {
+                                LiabilityChange(now: last.value, before: first.value)
+                            } else {
+                                DeltaText(delta: last.value - first.value)
+                                if first.value != 0 {
+                                    Text("(\(Fmt.percent((last.value - first.value) / abs(first.value))))")
+                                        .foregroundStyle(store.deltaColor(last.value - first.value))
+                                }
+                            }
+                            Text("vs \(first.date.formatted(.dateTime.month(.defaultDigits).day()))")
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                        .monospacedDigit()
+                    }
+                }
+            }
+        }
     }
 }
 
