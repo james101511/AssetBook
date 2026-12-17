@@ -224,9 +224,17 @@ struct UpdateSheet: View {
                                     cashRow: AnyView(cashRow(for: a)),
                                     onAdd: { position, price in
                                         withAnimation {
-                                            positionDrafts[a.id, default: []].append(PositionDraft(
-                                                symbol: position.symbol, name: position.name,
-                                                sharesText: Fmt.number(position.shares, digits: 0...4)))
+                                            var drafts = positionDrafts[a.id, default: []]
+                                            // 同一個帳戶已經有這檔：加到原本那列（加碼），不要變成兩列
+                                            if let i = drafts.firstIndex(where: { $0.symbol == position.symbol }) {
+                                                let total = (Fmt.parse(drafts[i].sharesText) ?? 0) + position.shares
+                                                drafts[i].sharesText = Fmt.number(total, digits: 0...4)
+                                            } else {
+                                                drafts.append(PositionDraft(
+                                                    symbol: position.symbol, name: position.name,
+                                                    sharesText: Fmt.number(position.shares, digits: 0...4)))
+                                            }
+                                            positionDrafts[a.id] = drafts
                                         }
                                         stockPrices[position.symbol] = price
                                         stockSources[position.symbol] = "即時"

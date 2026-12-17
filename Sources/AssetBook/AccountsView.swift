@@ -278,8 +278,10 @@ struct AccountsView: View {
             }
             // 股票帳戶直接展開持股
             if account.isPortfolio {
-                ForEach(latest.holdings[account.id] ?? []) { p in
+                // 同一檔可能分散在不同券商：列表的識別要帶上帳戶，各帳戶的股數才不會被當成同一列
+                ForEach(latest.holdings[account.id] ?? [], id: \.symbol) { p in
                     PositionLine(position: p, account: account, snapshot: latest)
+                        .id("\(account.id.uuidString)-\(p.symbol)")
                 }
             }
         }
