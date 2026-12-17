@@ -71,7 +71,7 @@ struct PositionsSection: View {
                 Text("還沒有持股。按「調整持股」加入股票代號與股數，之後股價變動會自動反映。")
                     .foregroundStyle(.secondary)
             }
-            ForEach(positions) { p in
+            ForEach(positions, id: \.symbol) { p in
                 let live = store.liveStocks[p.symbol]
                 let price = live?.price ?? snapshot.stockPrices[p.symbol] ?? 0
                 HStack(spacing: 12) {
@@ -124,7 +124,9 @@ struct PositionsSection: View {
 // MARK: - 更新資產：持股編輯
 
 struct PositionDraft: Identifiable, Hashable {
-    var id: String { symbol }
+    /// 每一列自己的識別：不同券商可以持有同一檔股票，不能用代號當 id，
+    /// 否則表單裡兩個帳戶的同一檔會被當成同一列，股數跟著一起變
+    var id = UUID()
     var symbol: String
     var name: String
     var sharesText: String
