@@ -252,7 +252,8 @@ struct UpdateSheet: View {
                                          previousDigits: a.inputFractionDigits,
                                          isChanged: isChanged(.account(a.id)),
                                          caption: caption(for: a),
-                                         emptyMeaning: cat.isLiability ? "本期無帳單" : nil)
+                                         emptyMeaning: cat.isLiability ? "本期無帳單" : nil,
+                                         onArchive: { archive(a) })
                                     .focused($focus, equals: .account(a.id))
                                     .onSubmit { move(1) }
                             }
@@ -267,7 +268,9 @@ struct UpdateSheet: View {
                             Text(cat.title)
                         } footer: {
                             if cat.isLiability {
-                                Text("輸入本期應繳金額，會自動從淨值扣除；有退款就填負數（例如 -500）。沒帳單就按「無帳單」；不再使用的卡可到「帳戶」頁封存。")
+                                Text("輸入本期應繳金額，會自動從淨值扣除；有退款就填負數（例如 -500）。沒帳單就按「無帳單」；不再使用的卡按 ⋯ 封存。")
+                            } else if !items.filter({ !$0.isPortfolio }).isEmpty {
+                                Text("用不到的帳戶按 ⋯（或右鍵）封存，之後就不會出現在這裡；歷史紀錄會保留，可在「帳戶」頁還原。")
                             }
                         }
                     }
@@ -439,6 +442,13 @@ struct UpdateSheet: View {
             .focused($focus, equals: .account(a.id))
     }
 
+    /// 封存用不到的帳戶：從這次更新拿掉，之後也不再出現；歷史紀錄保留
+    private func archive(_ a: Account) {
+        if focus == .account(a.id) { focus = nil }
+        amountDrafts[a.id] = base?.amounts[a.id].map { Fmt.number($0, digits: a.inputFractionDigits) } ?? ""
+        withAnimation(.snappy) { store.setArchived(a, true) }
+    }
+
     private func save() {
         var s = draft
         s.amounts = s.amounts.filter { id, _ in accounts.contains { $0.id == id } }
@@ -462,6 +472,10 @@ private struct DraftRow: View {
     var liveTag: String? = nil
     /// 欄位留空代表的意思（例如信用卡「本期無帳單」）；有設定時會顯示一鍵清空按鈕
     var emptyMeaning: String? = nil
+    /// 有設定時，列尾有「⋯」選單（Mac 滑過才出現）可以封存這個帳戶
+    var onArchive: (() -> Void)? = nil
+
+    @State private var hovering = false
 
     private var parsed: Double? { Fmt.parse(text) }
     private var isInvalid: Bool { !text.isEmpty && parsed == nil }
@@ -521,8 +535,44 @@ private struct DraftRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 58, alignment: .leading)
+
+            if let onArchive {
+                Menu {
+                    archiveButton(onArchive)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                #if os(macOS)
+                .opacity(hovering ? 1 : 0)
+                #endif
+                .help("更多")
+            }
         }
         .animation(.snappy(duration: 0.2), value: isChanged)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if let onArchive { archiveButton(onArchive) }
+        }
+        #if os(iOS)
+        .swipeActions(edge: .trailing) {
+            if let onArchive {
+                Button("封存", systemImage: "archivebox", action: onArchive).tint(.gray)
+            }
+        }
+        #endif
+    }
+
+    private func archiveButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("封存「\(title)」，之後不再出現", systemImage: "archivebox")
+        }
     }
 
     @ViewBuilder private var subtitle: some View {

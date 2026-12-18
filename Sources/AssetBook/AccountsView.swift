@@ -1027,16 +1027,22 @@ struct AccountDetailView: View {
         let amount: Double?
         let value: Double
         let delta: Double?
+        /// 持有數量的變化（轉入、轉出），和價格造成的漲跌分開看
+        let amountDelta: Double?
     }
 
     private var rows: [Row] {
         var result: [Row] = []
         var last: Double?
+        var lastAmount: Double?
         for s in store.snapshots where s.amounts[account.id] != nil || last != nil {
             let v = abs(store.value(of: current, in: s))
-            result.append(Row(id: s.id, date: s.date, amount: s.amounts[account.id], value: v,
-                              delta: last.map { v - $0 }))
+            let amount = s.amounts[account.id]
+            result.append(Row(id: s.id, date: s.date, amount: amount, value: v,
+                              delta: last.map { v - $0 },
+                              amountDelta: amount.flatMap { a in lastAmount.map { a - $0 } }))
             last = v
+            if amount != nil { lastAmount = amount }
         }
         return result.reversed()
     }
@@ -1076,10 +1082,10 @@ struct AccountDetailView: View {
                         PointMark(x: .value("日期", r.date), y: .value("金額", r.value))
                             .foregroundStyle(account.category.tint)
                     }
-                    .chartYScale(domain: .automatic(includesZero: false))
+                    .chartYScale(domain: yDomain)
                     .chartXScale(range: .plotDimension(padding: 20))
                     .chartXAxis {
-                        AxisMarks(values: rows.map(\.date)) { _ in
+                        AxisMarks(values: .automatic(desiredCount: 6)) { _ in
                             AxisGridLine()
                             AxisValueLabel(format: .dateTime.month(.defaultDigits).day(), anchor: .top)
                         }
@@ -1103,38 +1109,22 @@ struct AccountDetailView: View {
                 }
             }
 
-            Section(account.category.isLiability ? "帳單紀錄" : "紀錄") {
-                if !account.isPortfolio, !account.isArchived, store.latest != nil {
-                    Button {
-                        editingAmount = true
-                    } label: {
-                        Label(account.category.isLiability ? "輸入應繳金額" : "輸入金額", systemImage: "square.and.pencil")
-                    }
-                }
+            Section {
                 ForEach(rows) { r in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.date.formatted(.dateTime.year().month(.defaultDigits).day()))
-                            if case .holding = account.valuation, let amount = r.amount, !store.hideAmounts {
-                                Text("\(Fmt.number(amount)) \(account.inputUnit)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                    recordRow(r, account: account)
+                }
+            } header: {
+                HStack {
+                    Text(account.category.isLiability ? "帳單紀錄" : "紀錄")
+                    Spacer()
+                    // 輸入金額放在標題列右邊，不佔一整列
+                    if !account.isPortfolio, !account.isArchived, store.latest != nil {
+                        Button(account.category.isLiability ? "輸入應繳金額" : "輸入金額", systemImage: "square.and.pencil") {
+                            editingAmount = true
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            if account.category.isLiability && (r.amount ?? 0) == 0 {
-                                Text("無帳單").foregroundStyle(.secondary)
-                            } else {
-                                MoneyText(value: r.value)
-                            }
-                            if let d = r.delta, abs(d) >= 1 {
-                                if account.category.isLiability {
-                                    Text(Fmt.signedMoney(d, .twd)).font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    DeltaText(delta: d, base: r.value - d).font(.caption)
-                                }
-                            }
-                        }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline)
+                        .textCase(nil)
                     }
                 }
             }
@@ -1165,6 +1155,59 @@ struct AccountDetailView: View {
         .onChange(of: store.account(id: account.id) == nil) { _, deleted in
             if deleted { dismiss() }
         }
+    }
+
+    /// 圖表的 Y 軸：上下各留一點空間，不從 0 開始，變化才看得出來
+    private var yDomain: ClosedRange<Double> {
+        let values = rows.map(\.value)
+        let lo = values.min() ?? 0, hi = values.max() ?? 1
+        let pad = max((hi - lo) * 0.2, hi * 0.01, 1)
+        return max(lo - pad, 0)...(hi + pad)
+    }
+
+    /// 星期固定用中文顯示（12/14 週一），不跟系統語言；今年的紀錄省略年份
+    private static let zh = Locale(identifier: "zh_Hant_TW")
+
+    /// 一筆紀錄：左邊日期（持有數量的帳戶加上數量與轉入轉出），右邊金額與漲跌
+    private func recordRow(_ r: Row, account: Account) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                if Calendar.current.isDate(r.date, equalTo: .now, toGranularity: .year) {
+                    Text("\(r.date.formatted(.dateTime.month(.defaultDigits).day())) \(r.date.formatted(.dateTime.weekday(.abbreviated).locale(Self.zh)))")
+                } else {
+                    Text(r.date.formatted(.dateTime.year().month(.defaultDigits).day()))
+                }
+                if case .holding = account.valuation, let amount = r.amount, !store.hideAmounts {
+                    HStack(spacing: 6) {
+                        Text("\(Fmt.number(amount, digits: 0...2)) \(account.inputUnit)")
+                        // 數量有變才標出來：是轉入轉出，不是價格漲跌，所以用中性色
+                        if let d = r.amountDelta, abs(d) >= 0.01 {
+                            Text((d > 0 ? "+" : "−") + Fmt.number(abs(d), digits: 0...2))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                if account.category.isLiability && (r.amount ?? 0) == 0 {
+                    Text("無帳單").foregroundStyle(.secondary)
+                } else {
+                    MoneyText(value: r.value)
+                }
+                if let d = r.delta, abs(d) >= 1 {
+                    if account.category.isLiability {
+                        Text(Fmt.signedMoney(d, .twd)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    } else {
+                        DeltaText(delta: d, base: r.value - d, showPercentOnly: true).font(.caption)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
