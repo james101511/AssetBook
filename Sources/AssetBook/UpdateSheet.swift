@@ -268,9 +268,9 @@ struct UpdateSheet: View {
                             Text(cat.title)
                         } footer: {
                             if cat.isLiability {
-                                Text("輸入本期應繳金額，會自動從淨值扣除；有退款就填負數（例如 -500）。沒帳單就按「無帳單」；不再使用的卡按 ⋯ 封存。")
+                                Text("輸入本期應繳金額，會自動從淨值扣除；有退款就填負數（例如 -500）。沒帳單就按「無帳單」；不再使用的卡按 × 移除。")
                             } else if !items.filter({ !$0.isPortfolio }).isEmpty {
-                                Text("用不到的帳戶按 ⋯（或右鍵）封存，之後就不會出現在這裡；歷史紀錄會保留，可在「帳戶」頁還原。")
+                                Text("用不到的帳戶按 × 移除，紀錄會保留，可在「帳戶」頁還原。")
                             }
                         }
                     }
@@ -472,7 +472,7 @@ private struct DraftRow: View {
     var liveTag: String? = nil
     /// 欄位留空代表的意思（例如信用卡「本期無帳單」）；有設定時會顯示一鍵清空按鈕
     var emptyMeaning: String? = nil
-    /// 有設定時，列尾有「⋯」選單（Mac 滑過才出現）可以封存這個帳戶
+    /// 有設定時，列尾有 × 按鈕（Mac 滑過才出現）可以封存這個帳戶
     var onArchive: (() -> Void)? = nil
 
     @State private var hovering = false
@@ -537,22 +537,18 @@ private struct DraftRow: View {
                 .frame(width: 58, alignment: .leading)
 
             if let onArchive {
-                Menu {
-                    archiveButton(onArchive)
-                } label: {
-                    Image(systemName: "ellipsis")
+                Button(action: onArchive) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.button)
                 .buttonStyle(.borderless)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 #if os(macOS)
                 .opacity(hovering ? 1 : 0)
                 #endif
-                .help("更多")
+                .help("移除：之後不會再出現，紀錄會保留")
             }
         }
         .animation(.snappy(duration: 0.2), value: isChanged)
@@ -563,7 +559,7 @@ private struct DraftRow: View {
         #if os(iOS)
         .swipeActions(edge: .trailing) {
             if let onArchive {
-                Button("封存", systemImage: "archivebox", action: onArchive).tint(.gray)
+                Button("移除", systemImage: "xmark", action: onArchive).tint(.gray)
             }
         }
         #endif
@@ -571,7 +567,7 @@ private struct DraftRow: View {
 
     private func archiveButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("封存「\(title)」，之後不再出現", systemImage: "archivebox")
+            Label("移除", systemImage: "xmark")
         }
     }
 
