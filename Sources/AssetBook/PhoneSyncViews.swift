@@ -17,7 +17,7 @@ struct PhoneSyncSection: View {
                 SettingsRow("同步到 iPhone", "iphone", .blue, detail: detail)
             }
             if let error = sync.errorMessage, sync.isEnabled {
-                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color.textOrange)
             }
         } header: {
             Text("iPhone")
@@ -61,7 +61,7 @@ struct ConnectView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("看 Mac 上的資產").font(.largeTitle.weight(.medium))
                     Text("資料走你自己的 iCloud 雲碟，手機上只能看，要修改請到 Mac。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.soft)
                 }
                 VStack(alignment: .leading, spacing: 20) {
                     step(1, "在 Mac 打開同步", "AssetBook › 設定 › 同步到 iPhone")
@@ -74,9 +74,9 @@ struct ConnectView: View {
                         .frame(maxWidth: .infinity)
                     if sync.isSyncing {
                         HStack(spacing: 8) { ProgressView().controlSize(.small); Text("讀取中，第一次要從 iCloud 下載") }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(.soft)
                     } else if let error = sync.errorMessage {
-                        Text(error).font(.footnote).foregroundStyle(.orange)
+                        Text(error).font(.footnote).foregroundStyle(Color.textOrange)
                     }
                 }
             }
@@ -90,10 +90,40 @@ struct ConnectView: View {
 
     private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text("\(n)").font(.body.monospacedDigit()).foregroundStyle(.secondary)
+            Text("\(n)").font(.body.monospacedDigit()).foregroundStyle(.soft)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).fontWeight(.medium)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                Text(detail).font(.subheadline).foregroundStyle(.soft)
+            }
+        }
+    }
+}
+
+/// 總覽最上面：同步出問題時才出現，說明現在看到的是哪時候的資料
+struct SyncProblemBanner: View {
+    @Environment(\.portfolio) private var store
+    private var sync: PhoneSync { .shared }
+
+    var body: some View {
+        if sync.errorMessage != nil {
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.icloud").foregroundStyle(Color.textOrange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("沒有同步到最新資料").font(.subheadline.weight(.medium))
+                    if let d = sync.lastChecked {
+                        Text("顯示的是 \(d.formatted(.dateTime.month(.defaultDigits).day().hour().minute())) 同步的內容，原因請看設定")
+                            .font(.note).foregroundStyle(.soft)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("重試") { Task { await sync.refresh(store: store) } }
+                    .font(.subheadline.weight(.medium))
+                    .disabled(sync.isSyncing)
+            }
+            .padding(14)
+            .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.textOrange.opacity(0.35))
             }
         }
     }
@@ -104,6 +134,7 @@ struct PhoneSettingsView: View {
     @Environment(\.portfolio) private var store
     @State private var confirmUnlink = false
     private var sync: PhoneSync { .shared }
+    private var lock: PhoneLock { .shared }
 
     var body: some View {
         @Bindable var store = store
@@ -112,7 +143,7 @@ struct PhoneSettingsView: View {
                 LabeledContent("Mac 上次修改", value: sync.sourceDate.map(Self.format) ?? "—")
                 LabeledContent("手機上次檢查", value: sync.lastChecked.map(Self.format) ?? "—")
                 if let error = sync.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.textOrange)
                 }
                 Button {
                     Task { await sync.refresh(store: store) }
@@ -127,7 +158,19 @@ struct PhoneSettingsView: View {
             } header: {
                 Text("同步")
             } footer: {
-                Text("手機上只能看。要記錄或修改請到 Mac，存檔後通常幾秒到幾分鐘會出現在這裡。")
+                Text("手機上只能看。要記錄或修改請到 Mac，存檔後通常幾秒到幾分鐘會出現在這裡。").foregroundStyle(.soft)
+            }
+
+            Section {
+                Toggle("打開時需要 \(lock.methodName)", isOn: Binding(get: { lock.isEnabled && lock.isAvailable },
+                                                             set: { on in Task { await lock.setEnabled(on) } }))
+                    .disabled(!lock.isAvailable)
+            } header: {
+                Text("隱私")
+            } footer: {
+                Text(lock.isAvailable ? "離開 App 就會上鎖。\(lock.methodName) 失敗時可以用手機密碼。"
+                                      : "這支手機沒有設定密碼，所以無法上鎖。")
+                    .foregroundStyle(.soft)
             }
 
             Section("顯示") {
@@ -150,7 +193,9 @@ struct PhoneSettingsView: View {
                     }
             }
         }
+        .phoneList()
         .navigationTitle("設定")
+        .compactTitle()
     }
 
     private static func format(_ d: Date) -> String {

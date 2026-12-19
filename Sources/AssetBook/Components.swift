@@ -256,10 +256,10 @@ struct MoneyText: View {
 struct RefundTag: View {
     var body: some View {
         Text("退款")
-            .font(.caption.weight(.medium))
+            .font(.note.weight(.medium))
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(Color.green.opacity(0.15), in: Capsule())
-            .foregroundStyle(.green)
+            .foregroundStyle(Color.textGreen)
     }
 }
 
@@ -281,8 +281,8 @@ struct OwedAmount: View {
 
 extension PortfolioStore {
     func deltaColor(_ v: Double) -> Color {
-        if v == 0 { return .secondary }
-        return (v > 0) == redMeansUp ? .red : .green
+        if v == 0 { return .softInk }
+        return (v > 0) == redMeansUp ? .textRed : .textGreen
     }
 }
 
@@ -299,7 +299,7 @@ struct DeltaBadge: View {
         let color = store.deltaColor(delta)
         HStack(spacing: 4) {
             Image(systemName: delta > 0 ? "arrow.up.right" : delta < 0 ? "arrow.down.right" : "equal")
-                .font(.caption.weight(.semibold))
+                .font(.note.weight(.semibold))
             if !store.hideAmounts {
                 Text(Fmt.money(abs(delta), currency))
             }
@@ -309,6 +309,8 @@ struct DeltaBadge: View {
         }
         .font(.subheadline)
         .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .foregroundStyle(color)
     }
 }

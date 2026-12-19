@@ -49,7 +49,7 @@ struct ConvertToPortfolioPrompt: View {
                         .controlSize(.small)
                     }
                 }
-                Text("過去的紀錄不會改變。").font(.caption).foregroundStyle(.secondary)
+                Text("過去的紀錄不會改變。").font(.note).foregroundStyle(.soft)
             }
             .padding(.vertical, 4)
         }
@@ -69,7 +69,7 @@ struct PositionsSection: View {
         Section {
             if positions.isEmpty {
                 Text(store.canEdit ? "還沒有持股。按「調整持股」加入股票代號與股數，之後股價變動會自動反映。" : "還沒有持股。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.soft)
             }
             ForEach(positions, id: \.symbol) { p in
                 let live = store.liveStocks[p.symbol]
@@ -79,13 +79,17 @@ struct PositionsSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name).lineLimit(1)
                         Text("\(Fmt.number(p.shares, digits: 0...4)) 股 × \(Fmt.number(price, digits: 0...2))")
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.note).foregroundStyle(.soft).monospacedDigit()
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
                         MoneyText(value: p.shares * price, currency: account.currency).fontWeight(.medium)
                         if let prev = live?.previousClose, prev > 0 {
-                            DeltaText(delta: price - prev, base: prev, showPercentOnly: true).font(.caption)
+                            // 股價本身的漲跌一律用百分比（DeltaText 對小於 1000 的基準會改顯示金額，不適合單價）
+                            let pct = (price - prev) / prev
+                            Text(Fmt.percent(pct))
+                                .font(.note).monospacedDigit()
+                                .foregroundStyle(store.deltaColor(abs(pct) < 0.0005 ? 0 : pct))
                         }
                     }
                 }
@@ -94,7 +98,7 @@ struct PositionsSection: View {
             if let cash = snapshot.amounts[account.id], cash != 0 {
                 HStack(spacing: 12) {
                     Image(systemName: "banknote")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.soft)
                         .frame(width: 34, height: 34)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     Text("帳戶現金")
@@ -152,7 +156,7 @@ struct PortfolioDraftEditor: View {
             Text(account.name).font(.headline)
             Spacer()
             Text("\(positions.count) 檔")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.note).foregroundStyle(.soft)
         }
 
         ForEach($positions) { $draft in
@@ -176,7 +180,7 @@ struct PortfolioDraftEditor: View {
                             Text("取得股價中…")
                         }
                     }
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.note).foregroundStyle(.soft).monospacedDigit()
                 }
                 Spacer(minLength: 8)
                 TextField("股數", text: $draft.sharesText, prompt: Text("股數"))
@@ -189,7 +193,7 @@ struct PortfolioDraftEditor: View {
                     #else
                     .textFieldStyle(.roundedBorder)
                     #endif
-                Text("股").font(.caption).foregroundStyle(.secondary).frame(width: 18, alignment: .leading)
+                Text("股").font(.note).foregroundStyle(.soft).frame(width: 18, alignment: .leading)
                 Button {
                     withAnimation { positions.removeAll { $0.symbol == draft.symbol } }
                 } label: {
@@ -282,9 +286,9 @@ struct SecuritySearchSheet: View {
 
             Section {
                 if searching && results.isEmpty {
-                    HStack { ProgressView().controlSize(.small); Text("搜尋中…").foregroundStyle(.secondary) }
+                    HStack { ProgressView().controlSize(.small); Text("搜尋中…").foregroundStyle(.soft) }
                 } else if !query.isEmpty && results.isEmpty {
-                    Text("找不到符合的\(market)").foregroundStyle(.secondary)
+                    Text("找不到符合的\(market)").foregroundStyle(.soft)
                 }
                 ForEach(results) { r in
                     Button {
@@ -295,11 +299,11 @@ struct SecuritySearchSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(r.name).foregroundStyle(.primary).lineLimit(1)
                                 Text("\(StockService.displaySymbol(r.symbol)) · \(r.exchange)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.note).foregroundStyle(.soft)
                             }
                             Spacer()
                             if existing.contains(r.symbol) {
-                                Text("已持有").font(.caption).foregroundStyle(.secondary)
+                                Text("已持有").font(.note).foregroundStyle(.soft)
                             }
                         }
                         .contentShape(Rectangle())
@@ -330,7 +334,7 @@ struct SecuritySearchSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(quote?.name ?? r.name).font(.headline)
                         Text("\(StockService.displaySymbol(r.symbol)) · \(r.exchange)")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.note).foregroundStyle(.soft)
                     }
                 }
                 LabeledContent("目前股價") {
@@ -339,7 +343,7 @@ struct SecuritySearchSheet: View {
                     } else if loadingQuote {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("無法取得").foregroundStyle(.orange)
+                        Text("無法取得").foregroundStyle(Color.textOrange)
                     }
                 }
             }

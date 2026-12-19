@@ -18,6 +18,7 @@ struct AssetBookApp: App {
             RootView()
                 .environment(\.portfolio, store)
                 #if os(iOS)
+                .phoneLock()
                 .preferredColorScheme(store.appearance.scheme)
                 #else
                 .onAppear { store.appearance.apply() }
@@ -196,6 +197,7 @@ struct RootView: View {
     }
     #else
     @Environment(\.scenePhase) private var scenePhase
+    @State private var accountsPath = NavigationPath()
     private var sync: PhoneSync { .shared }
 
     @ViewBuilder private var content: some View {
@@ -214,15 +216,28 @@ struct RootView: View {
         }
     }
 
+    /// 底部只有一個「帳戶」分頁：要去某個分類時，切到帳戶頁並選好上面的分類
+    private var phoneTab: Binding<AppTab> {
+        Binding(get: { tab }, set: { new in
+            if case .accounts(let f) = new {
+                accountsFilter = f
+                accountsPath = NavigationPath()   // 停在某個帳戶的明細時，先回到分類頁
+                tab = .accounts(.all)
+            } else {
+                tab = new
+            }
+        })
+    }
+
     /// iPhone：底部分頁；iPad：可收合的側邊欄
     private var navigation: some View {
         TabView(selection: $tab) {
             Tab("總覽", systemImage: "chart.pie.fill", value: .overview) {
-                NavigationStack { DashboardView(tab: $tab) }
+                NavigationStack { DashboardView(tab: phoneTab) }
                     .environment(\.portfolio, store)
             }
             Tab("帳戶", systemImage: "building.columns.fill", value: .accounts(.all)) {
-                NavigationStack { AccountsView(filter: $accountsFilter) }
+                NavigationStack(path: $accountsPath) { AccountsView(filter: $accountsFilter) }
                     .environment(\.portfolio, store)
             }
             Tab("歷史紀錄", systemImage: "clock.arrow.circlepath", value: .history) {
@@ -235,6 +250,8 @@ struct RootView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // 字級跟著系統放大，但到一個上限，數字才不會被切掉
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
     #endif
 

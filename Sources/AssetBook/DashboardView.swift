@@ -15,6 +15,9 @@ struct DashboardView: View {
                 let current = live ? (store.liveSnapshot ?? latest) : latest
                 let comparison = live ? latest : store.snapshot(before: latest)
                 VStack(spacing: 16) {
+                    #if os(iOS)
+                    SyncProblemBanner()
+                    #endif
                     NetWorthCard(snapshot: current, record: latest, comparison: comparison, mode: $mode)
                     StatStrip(snapshot: current)
                     CompositionCard(snapshot: current, previous: comparison, tab: $tab)
@@ -39,6 +42,7 @@ struct DashboardView: View {
         }
         .background(Color.groupedBackground)
         .navigationTitle("總覽")
+        .compactTitle()
         #if os(iOS)
         .refreshable {
             await PhoneSync.shared.refresh(store: store)
@@ -55,6 +59,22 @@ struct DashboardView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                #if os(iOS)
+                // 和下拉一樣：先讀 Mac 的新資料，再更新報價
+                Button {
+                    Task {
+                        await PhoneSync.shared.refresh(store: store)
+                        await store.refreshLive()
+                    }
+                } label: {
+                    if store.liveStatus == .loading || PhoneSync.shared.isSyncing {
+                        ProgressView()
+                    } else {
+                        Label("重新整理", systemImage: "arrow.clockwise")
+                    }
+                }
+                .disabled(store.liveStatus == .loading || PhoneSync.shared.isSyncing)
+                #else
                 if mode == .live {
                     Button {
                         Task { await store.refreshLive() }
@@ -64,6 +84,7 @@ struct DashboardView: View {
                     .disabled(store.liveStatus == .loading)
                     .help("重新取得即時報價與股價")
                 }
+                #endif
                 PrivacyToolbarButton(store: store)
                 UpdateToolbarButton(store: store)
             }
@@ -132,14 +153,16 @@ private struct NetWorthCard: View {
                 // 數字前面標出來源：筆＝手動記錄，走勢線＝用行情估的（拖到估算的那天，或「即時」＝最新紀錄 × 現在行情），估算的數字變灰
                 let isEstimate = selected.map { $0.isAuto || $0.isLive } ?? (mode == .live && store.liveSnapshot != nil)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    #if os(macOS)
                     Image(systemName: isEstimate ? "chart.line.uptrend.xyaxis" : "pencil")
                         .font(.system(size: 26, weight: .regular))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.soft)
                         .help(isEstimate ? "估算：餘額沿用最近一次記錄，股價和匯率用最新的" : "手動記錄")
+                    #endif
                     MoneyText(value: selected?.value ?? net)
-                        .foregroundStyle(isEstimate ? Color.secondary : Color.primary)
+                        .foregroundStyle(isEstimate ? Color.estimateInk : Color.primary)
                 }
-                .font(.system(size: 48, weight: .regular))
+                .font(.figure(48, phone: 42))
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 AdaptiveRow {
@@ -149,13 +172,13 @@ private struct NetWorthCard: View {
                         Text(selected.isLive ? "即時估算 vs 區間起點"
                              : "\(selected.date.formatted(.dateTime.year().month(.defaultDigits).day())) vs 區間起點")
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     } else if let comparison {
                         let old = store.netWorth(comparison)
                         DeltaBadge(delta: net - old, base: old)
                         Text("vs \(comparison.date.formatted(.dateTime.month(.defaultDigits).day()))\(mode == .live ? " 紀錄" : "")")
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     }
                 } trailing: {
                     staleReminder
@@ -166,6 +189,7 @@ private struct NetWorthCard: View {
             chart(pts, selected: selected, color: color)
                 .frame(height: 230)
                 .padding(.top, 4)
+                .sensoryFeedback(.selection, trigger: selected?.id)
 
             VStack(spacing: 8) {
                 HStack(spacing: 4) {
@@ -175,13 +199,17 @@ private struct NetWorthCard: View {
                             withAnimation(.snappy) { range = r }
                         } label: {
                             Text(r.rawValue)
-                                .font(.caption.weight(.medium))
+                                .font(.note.weight(.medium))
+                                #if os(iOS)
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                                #else
                                 .padding(.horizontal, 12)
                                 .frame(height: 28)
+                                #endif
                                 .background(range == r ? Color.primary.opacity(0.07) : .clear,
                                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .foregroundStyle(range == r ? AnyShapeStyle(.primary)
-                                                 : redundant ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
+                                                 : redundant ? AnyShapeStyle(.quaternary) : AnyShapeStyle.soft)
                                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -198,9 +226,9 @@ private struct NetWorthCard: View {
                                 .foregroundStyle(store.deltaColor(last.value - first.value))
                         }
                         Text("vs \(first.date.formatted(.dateTime.month(.defaultDigits).day()))")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     }
-                    .font(.caption)
+                    .font(.note)
                     .monospacedDigit()
                 }
             }
@@ -238,10 +266,14 @@ private struct NetWorthCard: View {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text("取得即時報價中") }
                 case .failed where store.liveUpdatedAt == nil:
                     Label("無法取得即時報價，顯示紀錄數字", systemImage: "wifi.exclamationmark")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.textOrange)
                 default:
                     Label {
+                        #if os(iOS)
+                        Text("淨資產 · \((store.liveUpdatedAt ?? .now).formatted(date: .omitted, time: .shortened))").lineLimit(1).minimumScaleFactor(0.7)
+                        #else
                         Text("淨資產 · 即時估算 \((store.liveUpdatedAt ?? .now).formatted(date: .omitted, time: .shortened)) · 餘額沿用 \(record.date.formatted(.dateTime.month(.defaultDigits).day()))")
+                        #endif
                     } icon: {
                         Circle().fill(.green).frame(width: 7, height: 7)
                     }
@@ -249,7 +281,7 @@ private struct NetWorthCard: View {
             }
         }
         .font(.subheadline.weight(.medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.soft)
     }
 
     /// 超過 7 天沒記錄才出現
@@ -257,15 +289,15 @@ private struct NetWorthCard: View {
         let days = store.daysSinceLastUpdate ?? 0
         if days >= 7, !store.canEdit {
             Label("\(days) 天沒記錄", systemImage: "clock")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.orange)
+                .font(.note.weight(.medium))
+                .foregroundStyle(Color.textOrange)
         } else if days >= 7 {
             Button {
                 store.isUpdating = true
             } label: {
                 Label("\(days) 天沒記錄", systemImage: "clock")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.orange)
+                    .font(.note.weight(.medium))
+                    .foregroundStyle(Color.textOrange)
             }
             .buttonStyle(.plain)
             .help("打開更新畫面，報價與股價會自動帶入")
@@ -323,7 +355,8 @@ private struct NetWorthCard: View {
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.monotone)
                 // 每個記錄日一個點：有記錄是實心點，估算是空心點
-                if p.isAuto {
+                if recorded.count > ChartStyle.maxDots {
+                } else if p.isAuto {
                     PointMark(x: .value("日期", p.date), y: .value("淨值", p.value))
                         .symbol {
                             Circle().strokeBorder(color, lineWidth: 1.5)
@@ -365,9 +398,9 @@ private struct NetWorthCard: View {
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
                     .foregroundStyle(Color.primary.opacity(0.08))
                 AxisValueLabel {
-                    if let v = value.as(Double.self) { Text(store.hideAmounts ? "" : Fmt.wan(v)) }
+                    if let v = value.as(Double.self) { AxisText(store.hideAmounts ? "" : Fmt.wan(v)) }
                 }
-                .font(.caption2)
+                .font(.tick)
             }
         }
         .chartXAxis {
@@ -377,8 +410,8 @@ private struct NetWorthCard: View {
                 AxisValueLabel {
                     if let d = value.as(Date.self) { Text(Self.axisLabel(d, spanDays: span)) }
                 }
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
+                .font(.tick)
+                .foregroundStyle(Color.softInk)
             }
         }
         .animation(.snappy, value: range)
@@ -418,7 +451,7 @@ private struct StatStrip: View {
             } footer: {
                 if let base, base.id != snapshot.id {
                     let old = store.netWorth(base)
-                    Text(old != 0 ? "\(Fmt.percent((net - old) / abs(old))) vs \(base.date.formatted(.dateTime.month(.defaultDigits).day()))" : "")
+                    Text(old != 0 ? "\(Fmt.percent((net - old) / abs(old)))" : "")
                 }
             }
 
@@ -440,17 +473,17 @@ private struct StatStrip: View {
     private func tile<V: View, F: View>(_ title: String,
                                          @ViewBuilder value: () -> V, @ViewBuilder footer: () -> F) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(title).font(.subheadline).foregroundStyle(.soft)
             value()
-                .font(.system(size: 24, weight: .regular))
+                .font(.figure(24, phone: 22))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(height: 28, alignment: .leading)
             footer()
-                .font(.caption)
+                .font(.note)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .lineLimit(1)
         }
         .padding(16)
@@ -554,7 +587,7 @@ private struct CompositionCard: View {
                 Text("資產組成").font(.headline.weight(.medium))
                 if let d = previous?.date {
                     Text("漲跌 vs \(d.formatted(.dateTime.month(.defaultDigits).day()))")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.note).monospacedDigit().foregroundStyle(.soft)
                 }
                 Spacer()
                 Picker("分組", selection: $grouping) {
@@ -608,24 +641,24 @@ private struct CompositionCard: View {
                         let isDebt = current.isLiabilityPart
                         let isNet = current.id == Self.netID
                         Text(current.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(.note.weight(.medium))
+                            .foregroundStyle(.soft)
                         CountingMoney(value: isDebt ? -current.value : current.value, hidden: store.hideAmounts)
-                            .font(.system(size: 22, weight: .regular))
+                            .font(.figure(22))
                         Text(isDebt ? "從現金與存款扣除"
                              : (isNet ? "" : "佔淨資產 ") + (max(current.value, 0) / netTotal).formatted(.percent.precision(.fractionLength(1))))
                             .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     } else {
                         Text(debt > 0 ? "淨資產" : "總資產")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(.note.weight(.medium))
+                            .foregroundStyle(.soft)
                         CountingMoney(value: appeared ? assets - debt : 0, hidden: store.hideAmounts)
-                            .font(.system(size: 22, weight: .regular))
+                            .font(.figure(22))
                         Text(debt > 0 ? "總資產 − 負債" : "\(assetParts.count) 個\(grouping == .category ? "分類" : "幣別")")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(.note)
+                            .foregroundStyle(.faint)
                     }
                 }
                 .lineLimit(1)
@@ -655,11 +688,11 @@ private struct CompositionCard: View {
         let isSelected = selected == d.id
         return VStack(spacing: 6) {
             HStack(spacing: 10) {
-                Text("−").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text("−").font(.subheadline.weight(.medium)).foregroundStyle(.soft)
                 Circle().fill(Self.debtColor).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("負債").font(.subheadline.weight(.medium))
-                    Text("\(d.count) 個帳戶 · 從現金與存款扣除").font(.caption).foregroundStyle(.secondary)
+                    Text(debtNote(d.count)).font(.note).foregroundStyle(.soft)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 1) {
@@ -670,13 +703,13 @@ private struct CompositionCard: View {
                             DeltaText(delta: old - d.value, base: old, showPercentOnly: true)
                         }
                         Text("佔現金 " + share.formatted(.percent.precision(.fractionLength(0))))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     }
-                    .font(.caption).monospacedDigit()
+                    .font(.note).monospacedDigit()
                 }
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.faint)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -718,6 +751,17 @@ private struct CompositionCard: View {
         return (a, b)
     }
 
+    // 手機放不下完整的算式，改成一行短的
+    #if os(iOS)
+    private func debtNote(_ count: Int) -> String { "從現金扣除" }
+    private func deductedNote(_ p: Part) -> String { "已扣除負債" }
+    #else
+    private func debtNote(_ count: Int) -> String { "\(count) 個帳戶 · 從現金與存款扣除" }
+    private func deductedNote(_ p: Part) -> String {
+        "存款 \(Fmt.money(p.gross, .twd)) − 負債 \(Fmt.money(p.deducted, .twd))"
+    }
+    #endif
+
     static let netID = "net-worth"
 
     /// 負債是現金要還掉的部分：在「現金與存款」（幣別分組時是台幣）那一塊裡面畫一條更細的灰線，
@@ -737,9 +781,9 @@ private struct CompositionCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.title).font(.subheadline.weight(.medium))
                     Text(p.deducted > 0 && !store.hideAmounts
-                         ? "存款 \(Fmt.money(p.gross, .twd)) − 負債 \(Fmt.money(p.deducted, .twd))"
+                         ? deductedNote(p)
                          : p.id == Self.netID ? "總資產 − 負債" : "\(p.count) 個帳戶")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.note).monospacedDigit().foregroundStyle(.soft)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 1) {
@@ -754,15 +798,15 @@ private struct CompositionCard: View {
                             }
                         }
                         Text((isDeduction ? "−" : "") + share.formatted(.percent.precision(.fractionLength(0))))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.soft)
                     }
-                    .font(.caption)
+                    .font(.note)
                     .monospacedDigit()
                 }
                 if p.category != nil {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.faint)
                 }
             }
             GeometryReader { geo in
@@ -1004,7 +1048,7 @@ private struct MarketCard: View {
                 Text("市場").font(.headline.weight(.medium))
                 if let d = previous?.date {
                     Text("漲跌 vs \(d.formatted(.dateTime.month(.defaultDigits).day()))")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.note).monospacedDigit().foregroundStyle(.soft)
                 }
             }
             let items = items
@@ -1027,14 +1071,14 @@ private struct MarketCard: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                item.badge.foregroundStyle(.secondary)
-                Text(item.title).foregroundStyle(.secondary).lineLimit(1)
+                item.badge.foregroundStyle(.soft)
+                Text(item.title).foregroundStyle(.soft).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .font(.caption)
+            .font(.note)
             HStack(alignment: .firstTextBaseline) {
                 Text(item.prefix + Fmt.number(value, digits: item.digits ?? 0...(value < 1 ? 5 : value < 100 ? 3 : 0)))
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.figure(17))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -1043,7 +1087,7 @@ private struct MarketCard: View {
                     let pct = change / old
                     // 四捨五入後是 0.0% 的就用灰色，不要紅綠
                     Text(Fmt.percent(pct))
-                        .font(.caption).monospacedDigit()
+                        .font(.note).monospacedDigit()
                         .foregroundStyle(store.deltaColor(abs(pct) < 0.0005 ? 0 : change))
                 }
             }
@@ -1087,20 +1131,33 @@ private struct UpcomingBillsCard: View {
         let events = events
         if !events.isEmpty || !notStartedLoans.isEmpty {
             Card {
+                let pending = events.reduce(0) { $0 + (store.paymentStatus(for: $1)?.pendingCount ?? 0) }
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("繳費與結帳").font(.headline.weight(.medium))
+                        Text("30 天內").font(.note).foregroundStyle(.soft)
+                    }
+                    if pending > 0 {
+                        Label("\(pending) 筆還沒處理", systemImage: "exclamationmark.triangle")
+                            .font(.note.weight(.medium)).foregroundStyle(Color.textOrange)
+                    }
+                }
+                #else
                 HStack(alignment: .firstTextBaseline) {
                     Text("繳費與結帳").font(.headline.weight(.medium))
-                    Text("30 天內").font(.caption).foregroundStyle(.secondary)
+                    Text("30 天內").font(.note).foregroundStyle(.soft)
                     Spacer()
-                    let pending = events.reduce(0) { $0 + (store.paymentStatus(for: $1)?.pendingCount ?? 0) }
                     if pending > 0 {
                         Label("\(pending) 筆還沒處理（預約轉帳／換匯）", systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.note).foregroundStyle(Color.textOrange)
                     }
                     if events.contains(where: \.needsConfirm) {
                         Label("有日期從上個月帶入，請確認", systemImage: "exclamationmark.circle")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.note).foregroundStyle(Color.textOrange)
                     }
                 }
+                #endif
                 // 繳費和結帳分兩欄並排；畫面窄時上下排
                 let due = events.filter { $0.kind == .due }
                 let statement = events.filter { $0.kind == .statement }
@@ -1123,9 +1180,9 @@ private struct UpcomingBillsCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(title, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
             if events.isEmpty {
-                Text("30 天內沒有").font(.caption).foregroundStyle(.tertiary).padding(.vertical, 8)
+                Text("30 天內沒有").font(.note).foregroundStyle(.faint).padding(.vertical, 8)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(events.enumerated()), id: \.element.id) { i, e in
@@ -1139,7 +1196,7 @@ private struct UpcomingBillsCard: View {
                 if let start = a.loanStartDate {
                     Label("\(a.name)：\(start.formatted(.dateTime.year().month(.defaultDigits).day())) 起開始繳",
                           systemImage: "hourglass")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.note).foregroundStyle(.soft)
                         .padding(.top, 4)
                 }
             }
@@ -1181,23 +1238,23 @@ private struct UpcomingBillsCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(ev.name) · \(ev.title)日").font(.headline)
                 if let members = ev.memberNames {
-                    Text("同一間銀行一起改：\(members)").font(.caption).foregroundStyle(.secondary)
+                    Text("同一間銀行一起改：\(members)").font(.note).foregroundStyle(.soft)
                 }
                 if ev.needsConfirm {
                     Text("從上個月同一天帶入，遇到假日可能不同，請確認。")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.note).foregroundStyle(.soft)
                 }
                 DatePicker("日期", selection: $draftDate, displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .labelsHidden()
                 switch store.paymentStatus(for: ev) {
                 case .autoDebit?:
-                    Label("自動扣款，不用另外轉帳", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    Label("自動扣款，不用另外轉帳", systemImage: "checkmark.circle").font(.note).foregroundStyle(.soft)
                 case .nothingDue?:
-                    Label("本期沒有要繳的金額，不用處理", systemImage: "minus.circle").font(.caption).foregroundStyle(.secondary)
+                    Label("本期沒有要繳的金額，不用處理", systemImage: "minus.circle").font(.note).foregroundStyle(.soft)
                 case .notBilled(let d)?:
                     Label("\(d.formatted(.dateTime.month(.defaultDigits).day())) 結帳後才知道金額", systemImage: "clock")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.note).foregroundStyle(.soft)
                 case .tasks(let tasks)?:
                     // 每個要繳的幣別一個勾：台幣「已設定預約轉帳」、外幣「已換匯日幣」等；不用繳的幣別不列
                     ForEach(tasks) { t in
@@ -1235,9 +1292,9 @@ private struct UpcomingBillsCard: View {
             Text("\(ev.account.name) · 扣款").font(.headline)
             Text("每月 \(ev.account.loanPaymentDay ?? 0) 號扣款" +
                  (ev.loanPayment.map { "，每期 " + Fmt.money($0, ev.account.currency) } ?? ""))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.note).foregroundStyle(.soft)
             if ev.account.autoDebit == true {
-                Label("自動扣款，不用另外轉帳", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                Label("自動扣款，不用另外轉帳", systemImage: "checkmark.circle").font(.note).foregroundStyle(.soft)
             } else {
                 Toggle("已設定預約轉帳", isOn: $loanScheduled)
                 if loanScheduled {
@@ -1268,26 +1325,26 @@ private struct UpcomingBillsCard: View {
     @ViewBuilder private func paymentStatusLabel(_ e: BillEvent, daysLeft: Int) -> some View {
         switch store.paymentStatus(for: e) {
         case .autoDebit?:
-            Label("自動扣款", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+            Label("自動扣款", systemImage: "checkmark.circle").font(.note).foregroundStyle(.soft)
         case .tasks(let tasks)?:
             // 每個幣別一行：完成是綠色，還沒處理是橘色（剩 3 天內變紅）
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(tasks) { t in
                     if t.done {
                         Label(t.doneTitle + loanDetail(t), systemImage: "checkmark.circle.fill")
-                            .font(.caption).foregroundStyle(.green)
+                            .font(.note).foregroundStyle(Color.textGreen)
                     } else {
                         Label(t.pendingTitle, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(daysLeft <= 3 ? Color.red : Color.orange)
+                            .font(.note.weight(.medium))
+                            .foregroundStyle(daysLeft <= 3 ? Color.textRed : Color.textOrange)
                     }
                 }
             }
         case .nothingDue?:
-            Label("本期無需繳費", systemImage: "minus.circle").font(.caption).foregroundStyle(.secondary)
+            Label("本期無需繳費", systemImage: "minus.circle").font(.note).foregroundStyle(.soft)
         case .notBilled(let d)?:
             Label("\(d.formatted(.dateTime.month(.defaultDigits).day())) 結帳後才知道金額", systemImage: "clock")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.note).foregroundStyle(.soft)
         case nil:
             EmptyView()
         }
@@ -1306,6 +1363,22 @@ private struct UpcomingBillsCard: View {
         return false
     }
 
+    #if os(iOS)
+    /// 手機：外幣的台幣換算放在下一行
+    private func amountLine(_ a: Account, _ v: Double) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 4) {
+                if v < 0 { RefundTag() }
+                Text(store.hideAmounts ? "••••" : Fmt.money(abs(v), a.currency)).fontWeight(.medium).monospacedDigit()
+            }
+            if a.currency != .twd, !store.hideAmounts {
+                Text("≈ " + Fmt.money(abs(v) * store.rate(a.currency, in: record), .twd))
+                    .font(.note).monospacedDigit().foregroundStyle(.soft)
+            }
+        }
+        .lineLimit(1)
+    }
+    #else
     private func amountLine(_ a: Account, _ v: Double) -> some View {
         HStack(spacing: 4) {
             if v < 0 { RefundTag() }
@@ -1315,12 +1388,13 @@ private struct UpcomingBillsCard: View {
                 Text(Fmt.money(abs(v), a.currency)).font(.subheadline).monospacedDigit()
                 if a.currency != .twd {
                     Text("（" + Fmt.money(abs(v) * store.rate(a.currency, in: record), .twd) + "）")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.note).monospacedDigit().foregroundStyle(.soft)
                 }
             }
         }
         .lineLimit(1)
     }
+    #endif
 
     private func rowContent(_ e: BillEvent) -> some View {
         let cal = Calendar.current
@@ -1331,13 +1405,43 @@ private struct UpcomingBillsCard: View {
         let owed = e.account.isLoan
             ? (e.loanPayment.map { [(e.account, $0)] } ?? [])
             : e.accounts.compactMap { a in record.amounts[a.id].map { (a, $0) } }.filter { $0.1 != 0 }
+        #if os(iOS)
+        // 手機：卡名對金額、日期和剩幾天、處理狀態，各一行
+        return HStack(alignment: .top, spacing: 12) {
+            AccountAvatar(account: e.account, size: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(e.name).lineLimit(2)
+                        (Text(e.date.formatted(.dateTime.month(.defaultDigits).day())) + Text(" ")
+                            + Text(e.date.formatted(.dateTime.weekday(.abbreviated))) + Text(" · ")
+                            + Text(days == 0 ? "今天" : days == 1 ? "明天" : "剩 \(days) 天")
+                                .foregroundColor(urgent ? .textRed : .softInk))
+                            .font(.note).monospacedDigit().foregroundStyle(.soft)
+                    }
+                    Spacer(minLength: 0)
+                    if e.kind == .due, !owed.isEmpty, !isNotBilled(e) {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ForEach(owed, id: \.0.id) { a, v in amountLine(a, v) }
+                        }
+                        .fixedSize()
+                    }
+                }
+                if let members = e.memberNames {
+                    Text(members).font(.note).foregroundStyle(.soft).lineLimit(2)
+                }
+                paymentStatusLabel(e, daysLeft: days)
+            }
+        }
+        .padding(.vertical, 10)
+        #else
         return HStack(spacing: 12) {
             AccountAvatar(account: e.account, size: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(e.name).lineLimit(1)
                 // 欄位已經寫了繳費／結帳，這裡標星期（方便看是不是遇到假日）；同銀行多張卡時列出卡名
                 Text([e.date.formatted(.dateTime.weekday(.wide)), e.memberNames].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.note).foregroundStyle(.soft).lineLimit(1)
                 paymentStatusLabel(e, daysLeft: days)
             }
             Spacer(minLength: 8)
@@ -1354,15 +1458,16 @@ private struct UpcomingBillsCard: View {
                 Text(e.date.formatted(.dateTime.month(.defaultDigits).day()))
                     .font(.subheadline.weight(.medium)).monospacedDigit()
                 if e.needsConfirm {
-                    Text("請確認").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                    Text("請確認").font(.note.weight(.medium)).foregroundStyle(Color.textOrange)
                 } else {
                     Text(days == 0 ? "今天" : days == 1 ? "明天" : "剩 \(days) 天")
-                        .font(.caption).monospacedDigit()
-                        .foregroundStyle(urgent ? Color.red : Color.secondary)
+                        .font(.note).monospacedDigit()
+                        .foregroundStyle(urgent ? Color.textRed : Color.softInk)
                 }
             }
             .frame(minWidth: 64, alignment: .trailing)
         }
         .padding(.vertical, 8)
+        #endif
     }
 }

@@ -4,7 +4,7 @@
 
 A native Mac app that replaces the "add a new column to a spreadsheet every week" routine. Log your bank accounts, stocks, crypto and credit cards, let the app fill in exchange rates and prices, and watch your net worth over time. Everything is stored on your own computer: no account, no upload. (Optional: sync a view-only copy to your iPhone through your own iCloud Drive, off by default.)
 
-> There is also SwiftUI code for iPhone / iPad. It needs Xcode to build; see the bottom of this page.
+> There is also a view-only iPhone app that syncs through your own iCloud Drive. See [iPhone app](#iphone-app-view-only).
 
 ## Install (Mac, about 3 minutes)
 
@@ -25,8 +25,6 @@ cd AssetBook
 ```
 
 After about a minute the app is installed in Applications and opens automatically. Later you can launch it from Launchpad or Spotlight (search "資產簿"). The first launch has a set of fictional sample data you can edit or delete.
-
-> This repository is currently private. Ask the author to add you as a collaborator and sign in with `gh auth login` before cloning.
 
 **Update to a new version**
 
@@ -126,10 +124,31 @@ Sources/AssetBook/
 
 The iPhone app shows the data from your Mac and cannot change it. There is no server: the Mac puts a copy in your own iCloud Drive and the phone reads it.
 
-1. Open `iOS/AssetBook.xcodeproj` in Xcode 16 or later and run it on a simulator.
-2. For a real phone, create `iOS/Signing.local.xcconfig` (ignored by git) with your own `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`. A free Apple account works, but the app expires after 7 days and has to be installed again.
-3. On the Mac: Settings › **Sync to iPhone** (off by default). This puts a copy in iCloud Drive › `AssetBook`.
-4. On the phone: choose that `AssetBook` folder once.
+You need Xcode 16 or later, an iPhone on iOS 18 or later, and an Apple account (a free one works). To just try it, open the project and run it on a simulator.
+
+**Install on your iPhone**
+
+1. In Xcode › Settings › Accounts, sign in with your Apple account.
+2. Create `iOS/Signing.local.xcconfig` with your own values. Git ignores this file. The identifier can be anything unique to you:
+
+   ```
+   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+   PRODUCT_BUNDLE_IDENTIFIER = com.yourname.assetbook
+   ```
+
+   If you don't know your Team ID, skip this file and choose your team and bundle identifier in Xcode under the target's Signing & Capabilities.
+3. On the iPhone, turn on Settings › Privacy & Security › Developer Mode. If it isn't listed, connect the phone to the Mac with Xcode open first.
+4. Open `iOS/AssetBook.xcodeproj`, choose your iPhone at the top, and press Run.
+5. The first time, trust yourself on the iPhone: Settings › General › VPN & Device Management.
+
+With a free Apple account the app expires after 7 days; press Run again to reinstall it.
+
+**Connect it to your Mac**
+
+1. Mac: AssetBook › Settings › **Sync to iPhone** (off by default). This puts a copy in iCloud Drive › `AssetBook`.
+2. iPhone: open the app and choose that `AssetBook` folder once. Both devices need the same Apple account with iCloud Drive on.
+
+Opening the app requires Face ID, Touch ID or the phone passcode. You can turn this off in the app's settings.
 
 `PortfolioStore.canEdit` is false on iOS, so the store itself ignores changes. Sync code is in `PhoneSync.swift`.
 
@@ -144,7 +163,7 @@ The iPhone app shows the data from your Mac and cannot change it. There is no se
 
 把「每週在試算表新增一欄、手動 key 數字」的流程，換成一個原生的 Mac App：記下每週的銀行、股票、加密貨幣與信用卡，自動帶入匯率和股價，看淨資產怎麼變化。資料全部存在你自己的電腦上，沒有帳號、不上傳。（可以另外打開「同步到 iPhone」，透過你自己的 iCloud 雲碟在手機上查看，預設關閉。）
 
-> 另外也有 iPhone / iPad 版本的程式碼（SwiftUI），需要用 Xcode 建置，見最下面。
+> 另外有只能看的 iPhone 版，透過你自己的 iCloud 雲碟同步，見 [iPhone 版](#iphone-版只能看)。
 
 ## 安裝（Mac，約 3 分鐘）
 
@@ -165,8 +184,6 @@ cd AssetBook
 ```
 
 大約一分鐘後，App 會安裝到「應用程式」並自動打開，之後可以從 Launchpad 或 Spotlight 搜尋「資產簿」開啟。第一次打開會有一組虛構的示範資料，可以直接修改或刪除。
-
-> 這個專案目前是私人儲存庫，要先請作者把你加為協作者，並用 GitHub 帳號登入（`gh auth login`）後才能 clone。
 
 **更新到新版**
 
@@ -266,10 +283,31 @@ Sources/AssetBook/
 
 iPhone 版顯示 Mac 上的資料，不能修改。不需要伺服器：Mac 放一份到你自己的 iCloud 雲碟，手機去讀。
 
-1. 用 Xcode 16 以上打開 `iOS/AssetBook.xcodeproj`，選模擬器執行。
-2. 要裝到手機，先建立 `iOS/Signing.local.xcconfig`（不會進 git），填自己的 `DEVELOPMENT_TEAM` 和 `PRODUCT_BUNDLE_IDENTIFIER`。免費的 Apple 帳號也可以，但 App 每 7 天會過期，要重裝。
-3. Mac：設定 › **同步到 iPhone**（預設關閉），會放一份到 iCloud 雲碟的 `AssetBook` 資料夾。
-4. 手機：第一次打開時選那個 `AssetBook` 資料夾，之後會記住。
+需要 Xcode 16 以上、iOS 18 以上的 iPhone，以及 Apple 帳號（免費的就可以）。只想看看的話，打開專案用模擬器執行即可。
+
+**裝到自己的 iPhone**
+
+1. Xcode › Settings › Accounts，登入你的 Apple 帳號。
+2. 建立 `iOS/Signing.local.xcconfig`，填自己的資料（這個檔案不會進 git）。識別碼取一個自己專用的就好：
+
+   ```
+   DEVELOPMENT_TEAM = 你的 Team ID
+   PRODUCT_BUNDLE_IDENTIFIER = com.你的英文名字.assetbook
+   ```
+
+   不知道 Team ID 的話可以跳過這個檔案，直接在 Xcode 的 Signing & Capabilities 選 Team、改 Bundle Identifier。
+3. iPhone：設定 › 隱私權與安全性 › 開發者模式，打開。沒看到的話，先在 Xcode 開著時把手機接上 Mac。
+4. 打開 `iOS/AssetBook.xcodeproj`，上方選你的 iPhone，按 Run。
+5. 第一次要在 iPhone 上信任自己：設定 › 一般 › VPN 與裝置管理。
+
+免費帳號裝的 App 每 7 天會過期，再按一次 Run 重裝即可。
+
+**和 Mac 連接**
+
+1. Mac：AssetBook › 設定 › 打開 **同步到 iPhone**（預設關閉），會放一份到 iCloud 雲碟的 `AssetBook` 資料夾。
+2. iPhone：打開 App，選那個 `AssetBook` 資料夾，之後會記住。兩台要登入同一個 Apple 帳號並開啟 iCloud 雲碟。
+
+打開 App 需要 Face ID、Touch ID 或手機密碼，可以在 App 的設定裡關掉。
 
 iOS 上 `PortfolioStore.canEdit` 是 false，資料層本身就不接受修改。同步的程式在 `PhoneSync.swift`。
 

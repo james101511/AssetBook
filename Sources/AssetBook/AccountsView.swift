@@ -31,6 +31,14 @@ struct AccountsView: View {
                 categoryList
             }
         }
+        #if os(iOS)
+        // 選項列固定在內容外面：「全部」和各分類是不同的捲動頁面，放在裡面切換時位置會跳。
+        // 標題也固定用小的，不會因為換頁而放大縮小
+        .safeAreaInset(edge: .top, spacing: 0) { if showsPicker { filterBar } }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .background(Color.groupedBackground)
+        #endif
         .navigationTitle(showsPicker ? "帳戶" : filter.title)
         .navigationDestination(for: Account.self) { AccountDetailView(account: $0) }
         .toolbar {
@@ -61,20 +69,21 @@ struct AccountsView: View {
         }
     }
 
+    #if os(iOS)
+    private var filterBar: some View {
+        Picker("分類", selection: $filter) {
+            ForEach(AccountsFilter.allCases) { Text($0.shortTitle).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.groupedBackground)
+    }
+    #endif
+
     private var categoryList: some View {
         List {
-            if showsPicker {
-                Section {
-                    Picker("分類", selection: $filter.animation(.snappy)) {
-                        ForEach(AccountsFilter.allCases) { Text($0.shortTitle).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
-
             if let latest = store.latest, let cat = filter.category {
                 // 和「全部」一樣跟著即時報價：股票、加密貨幣看股價，外幣現金與負債看匯率
                 if let live = store.liveSnapshot {
@@ -86,6 +95,11 @@ struct AccountsView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
+        // 邊距和「全部」一樣；換分類時從頭開始看
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .id(filter)
         #else
         .listStyle(.inset)
         #endif
@@ -97,14 +111,6 @@ struct AccountsView: View {
         let cats = AssetCategory.allCases.filter { !store.activeAccounts(in: $0).isEmpty }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if showsPicker {
-                    Picker("分類", selection: $filter.animation(.snappy)) {
-                        ForEach(AccountsFilter.allCases) { Text($0.shortTitle).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-
                 Card { BalanceSummary(snapshot: latest, previous: prev) }
 
                 Card {
@@ -113,7 +119,11 @@ struct AccountsView: View {
                         ForEach(Array(cats.enumerated()), id: \.element.id) { i, cat in
                             if i > 0 { Divider().opacity(0.6) }
                             Button {
+                                #if os(iOS)
+                                filter = AccountsFilter(cat)
+                                #else
                                 withAnimation(.snappy) { filter = AccountsFilter(cat) }
+                                #endif
                             } label: {
                                 CategorySummaryRow(category: cat, snapshot: latest, previous: prev)
                             }
@@ -123,7 +133,7 @@ struct AccountsView: View {
                 }
 
                 Text(store.canEdit ? "點分類查看帳戶明細，⌘1–⌘5 快速切換" : "點分類查看帳戶明細")
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .font(.note).monospacedDigit().foregroundStyle(.soft)
                     .padding(.horizontal, 4)
 
                 if !store.archivedAccounts.isEmpty {
@@ -141,16 +151,19 @@ struct AccountsView: View {
                             .padding(.top, 8)
                         } label: {
                             Label("已封存（\(store.archivedAccounts.count)）", systemImage: "archivebox")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.soft)
                         }
                         if store.canEdit {
                             Text("封存的帳戶不會出現在更新畫面，過去的紀錄會保留，淨資產歷史不受影響。")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.note).foregroundStyle(.soft)
                         }
                     }
                 }
             }
             .padding()
+            #if os(iOS)
+            .padding(.top, -8)   // 選項列下方已經有空間，和分類頁的第一張卡對齊
+            #endif
             .frame(maxWidth: 1100)
             .frame(maxWidth: .infinity)
         }
@@ -179,6 +192,7 @@ struct AccountsView: View {
             } header: {
                 if let prev {
                     Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
+                        .foregroundStyle(.soft)
                         .textCase(nil)
                 }
             } footer: {
@@ -213,6 +227,7 @@ struct AccountsView: View {
                 HStack {
                     if let prev {
                         Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
+                            .foregroundStyle(.soft)
                     }
                     Spacer()
                     Picker("分組", selection: $cashGrouping.animation(.snappy)) {
@@ -228,7 +243,7 @@ struct AccountsView: View {
             Section {
                 if items.isEmpty {
                     Text(cat.isLiability ? "還沒有信用卡。" : "這個分類還沒有帳戶。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.soft)
                 }
                 accountRows(items, latest: latest, prev: prev)
                 if cat == .stocks, store.canEdit {
@@ -238,13 +253,14 @@ struct AccountsView: View {
             } header: {
                 if let prev {
                     Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
+                        .foregroundStyle(.soft)
                         .textCase(nil)
                 }
             } footer: {
                 if cat.isLiability, store.canEdit {
                     Text("這期沒有帳單的卡，在「更新資產」時按「無帳單」即可，不必刪除。")
-                } else if cat == .stocks, items.contains(where: \.isPortfolio) {
-                    Text("持股顯示的是紀錄時的股價；即時股價請看總覽或帳戶明細。")
+                } else if cat == .stocks, latest.id != PortfolioStore.liveSnapshotID, items.contains(where: \.isPortfolio) {
+                    Text("持股顯示的是紀錄時的股價；即時股價請看總覽或帳戶明細。").foregroundStyle(.soft)
                 }
             }
         }
@@ -328,9 +344,9 @@ private struct CategoryTableHeader: View {
                 Text(previous == nil ? "金額" : "金額 · 佔比 · \(versus)")
             }
         }
-        .font(.caption)
+        .font(.note)
         .monospacedDigit()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.soft)
         .padding(.bottom, 10)
         .overlay(alignment: .bottom) { Divider().opacity(0.6) }
     }
@@ -352,7 +368,7 @@ private struct CategorySummaryRow: View {
         let title = HStack(spacing: 12) {
             Image(systemName: category.symbol)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .frame(width: 36, height: 36)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
@@ -366,8 +382,8 @@ private struct CategorySummaryRow: View {
                             .zIndex(Double(3 - i))
                     }
                     Text("\(accounts.count) 個\(category.isLiability ? "卡片" : "帳戶")")
-                        .font(.caption).monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .font(.note).monospacedDigit()
+                        .foregroundStyle(.soft)
                         .padding(.leading, 8)
                         .fixedSize()
                 }
@@ -381,7 +397,7 @@ private struct CategorySummaryRow: View {
                 Text("—")
             }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.soft)
 
         let change = Group {
             if let previous {
@@ -398,11 +414,11 @@ private struct CategorySummaryRow: View {
             HStack(spacing: 0) {
                 title
                 Spacer(minLength: 8)
-                CategoryTotalText(category: category, total: total).font(.system(size: 17)).frame(width: 140, alignment: .trailing)
+                CategoryTotalText(category: category, total: total).font(.figure(17)).frame(width: 140, alignment: .trailing)
                 share.font(.callout).monospacedDigit().frame(width: 64, alignment: .trailing)
                 change.font(.callout).monospacedDigit().frame(width: 110, alignment: .trailing)
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .font(.note.weight(.semibold)).foregroundStyle(.faint)
                     .frame(width: 24, alignment: .trailing)
             }
             .frame(minWidth: 620)
@@ -410,15 +426,15 @@ private struct CategorySummaryRow: View {
                 title
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 4) {
-                    CategoryTotalText(category: category, total: total).font(.system(size: 17))
+                    CategoryTotalText(category: category, total: total).font(.figure(17))
                     HStack(spacing: 8) {
                         if !category.isLiability, gross > 0 { share }
                         change
                     }
-                    .font(.caption).monospacedDigit()
+                    .font(.note).monospacedDigit()
                 }
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .font(.note.weight(.semibold)).foregroundStyle(.faint)
             }
         }
         .padding(.vertical, 14)
@@ -440,34 +456,44 @@ private struct CategoryOverview: View {
         let count = store.activeAccounts(in: category).count
             // 負債的合計包含卡費、未出帳與貸款餘額，是總額而不是本期要繳的錢
         VStack(alignment: .leading, spacing: 8) {
+            let isLive = snapshot.id == PortfolioStore.liveSnapshotID
+            #if os(iOS)
+            // 手機：來源寫在標題裡，大數字前面不放圖示
+            Text((category.isLiability ? "負債總額" : category.title)
+                 + (isLive ? " · 即時估算" : " · \(snapshot.date.formatted(.dateTime.month(.defaultDigits).day())) 紀錄"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.soft)
+            #else
             Label(category.isLiability ? "負債總額" : category.title, systemImage: category.symbol)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(category.tint)
-            let isLive = snapshot.id == PortfolioStore.liveSnapshotID
+            #endif
             HStack(alignment: .firstTextBaseline, spacing: 8) {
+                #if os(macOS)
                 Image(systemName: isLive ? "chart.line.uptrend.xyaxis" : "pencil")
-                    .font(.system(size: 18, weight: .regular)).foregroundStyle(.secondary)
+                    .font(.system(size: 18, weight: .regular)).foregroundStyle(.soft)
                     .help(isLive ? "即時估算 \(snapshot.date.formatted(date: .omitted, time: .shortened))：餘額沿用最近一次記錄，股價和匯率用最新的" : "手動記錄")
+                #endif
                 CategoryTotalText(category: category, total: total)
             }
-            .font(.system(size: 32, weight: .regular))
+            .font(.figure(32, phone: 34))
             AdaptiveRow(spacing: 10) {
                 if let previous {
                     let old = store.total(category, in: previous)
                     if category.isLiability {
                         LiabilityChange(now: -total, before: -old)
-                        Text("較 \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))").foregroundStyle(.secondary)
+                        Text("較 \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))").foregroundStyle(.soft)
                     } else {
                         DeltaBadge(delta: total - old, base: old)
-                        Text("較 \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))").foregroundStyle(.secondary)
+                        Text("較 \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))").foregroundStyle(.soft)
                     }
                 }
             } trailing: {
                 if !category.isLiability, gross > 0 {
                     Text("佔總資產 \((total / gross).formatted(.percent.precision(.fractionLength(0)))) · \(count) 個帳戶")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.soft)
                 } else {
-                    Text("\(count) 張卡").foregroundStyle(.secondary)
+                    Text("\(count) 張卡").foregroundStyle(.soft)
                 }
             }
             .font(.subheadline)
@@ -548,7 +574,8 @@ private struct CategoryTrend: View {
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                             .interpolationMethod(.monotone)
                         // 有記錄是實心點；估算（自動估值、即時）是空心點
-                        if p.isAuto || p.isLive {
+                        if pts.count > ChartStyle.maxDots, !p.isLive {
+                        } else if p.isAuto || p.isLive {
                             PointMark(x: .value("日期", p.date), y: .value("金額", p.value))
                                 .symbol {
                                     Circle().strokeBorder(color, lineWidth: 1.5)
@@ -568,9 +595,9 @@ private struct CategoryTrend: View {
                                 VStack(spacing: 2) {
                                     Text(selected.isLive ? "即時估算"
                                          : selected.date.formatted(.dateTime.year().month(.defaultDigits).day()) + (selected.isAuto ? " 估算" : ""))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    MoneyText(value: selected.value).font(.caption.weight(.medium))
+                                        .font(.tick)
+                                        .foregroundStyle(.soft)
+                                    MoneyText(value: selected.value).font(.note.weight(.medium))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -582,18 +609,26 @@ private struct CategoryTrend: View {
                 .chartXSelection(value: $selectedDate)
                 .chartYScale(domain: .automatic(includesZero: false))
                 .chartXAxis {
+                    #if os(iOS)
+                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                            .font(.tick).foregroundStyle(Color.softInk)
+                    }
+                    #else
                     AxisMarks(values: .automatic(desiredCount: 5)) { _ in
                         AxisGridLine()
                         AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
                     }
+                    #endif
                 }
                 .chartYAxis {
                     AxisMarks(values: .automatic(desiredCount: 4)) { v in
                         AxisGridLine()
-                        AxisValueLabel { if let d = v.as(Double.self) { Text(store.hideAmounts ? "" : Fmt.wan(d)) } }
+                        AxisValueLabel { if let d = v.as(Double.self) { AxisText(store.hideAmounts ? "" : Fmt.wan(d)) } }
                     }
                 }
                 .frame(height: 180)
+                .sensoryFeedback(.selection, trigger: selected?.id)
 
                 AdaptiveRow(spacing: 10) {
                     Picker("範圍", selection: $range.animation(.snappy)) {
@@ -616,9 +651,9 @@ private struct CategoryTrend: View {
                                 }
                             }
                             Text("vs \(first.date.formatted(.dateTime.month(.defaultDigits).day()))")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.soft)
                         }
-                        .font(.caption)
+                        .font(.note)
                         .monospacedDigit()
                     }
                 }
@@ -654,7 +689,7 @@ private struct CashGroupRow: View {
         let cash = store.total(.cash, in: snapshot)
         HStack(spacing: 12) {
             badge
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .frame(width: 36, height: 36)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -670,14 +705,14 @@ private struct CashGroupRow: View {
                         Text(" · 佔 \((total / cash).formatted(.percent.precision(.fractionLength(0))))")
                     }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.note)
+                .foregroundStyle(.soft)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 MoneyText(value: total).font(.title3.weight(.semibold))
                 if let old {
-                    DeltaText(delta: total - old, base: old, showPercentOnly: true).font(.caption)
+                    DeltaText(delta: total - old, base: old, showPercentOnly: true).font(.note)
                 }
             }
         }
@@ -719,19 +754,19 @@ private struct LiabilityGroupRow: View {
         HStack(spacing: 12) {
             Image(systemName: group.symbol)
                 .font(.title3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .frame(width: 36, height: 36)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(group.title).font(.body.weight(.medium))
                 Text("\(accounts.count) 個帳戶 · \(group.subtitle)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.note)
+                    .foregroundStyle(.soft)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 OwedAmount(owed: owed).font(.title3.weight(.semibold))
-                if let old { LiabilityChange(now: owed, before: old).font(.caption) }
+                if let old { LiabilityChange(now: owed, before: old).font(.note) }
             }
         }
         .padding(.vertical, 3)
@@ -769,7 +804,7 @@ private struct LiabilityChange: View {
                 Text("\(d > 0 ? "▲" : "▼") \(Fmt.money(abs(d), .twd))")
             }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.soft)
         .monospacedDigit()
     }
 }
@@ -786,14 +821,15 @@ private struct PositionLine: View {
         HStack(spacing: 10) {
             TickerBadge(symbol: position.symbol, size: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(position.name).font(.subheadline).lineLimit(1)
+                Text(position.name).font(.nestedName).lineLimit(1)
                 Text("\(Fmt.number(position.shares, digits: 0...4)) 股 × \(Fmt.number(price, digits: 0...2))")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.note).foregroundStyle(.soft).monospacedDigit()
             }
             Spacer()
             MoneyText(value: position.shares * price, currency: account.currency)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize()
+                .font(.nestedAmount)
+                .foregroundStyle(Color.nestedInk)
         }
         .padding(.leading, 48)
     }
@@ -810,7 +846,7 @@ private struct LegendItem: View, Identifiable {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(title).foregroundStyle(.secondary)
+            Text(title).foregroundStyle(.soft)
             Text(share).monospacedDigit()
         }
         .lineLimit(1)
@@ -841,22 +877,24 @@ private struct BalanceSummary: View {
                 Text(isLive
                      ? "淨資產 · 即時估算 \(snapshot.date.formatted(date: .omitted, time: .shortened))"
                      : "淨資產 · \(snapshot.date.formatted(.dateTime.month(.defaultDigits).day())) 紀錄")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.soft)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    #if os(macOS)
                     Image(systemName: isLive ? "chart.line.uptrend.xyaxis" : "pencil")
-                        .font(.system(size: 20, weight: .regular)).foregroundStyle(.secondary)
+                        .font(.system(size: 20, weight: .regular)).foregroundStyle(.soft)
+                    #endif
                     MoneyText(value: net)
-                        .foregroundStyle(isLive ? Color.secondary : Color.primary)
+                        .foregroundStyle(isLive ? Color.estimateInk : Color.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
-                .font(.system(size: 36, weight: .regular))
+                .font(.figure(36, phone: 34))
                 if let previous {
                     let old = store.netWorth(previous)
                     HStack(spacing: 8) {
                         DeltaBadge(delta: net - old, base: old)
                         Text("vs \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))")
-                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            .font(.note).monospacedDigit().foregroundStyle(.soft)
                     }
                 }
             }
@@ -899,7 +937,7 @@ private struct BalanceSummary: View {
                         ForEach(items) { $0 }
                     }
                 }
-                .font(.caption)
+                .font(.note)
             }
         }
     }
@@ -918,12 +956,12 @@ private struct BalanceSummary: View {
 
     private func part(_ title: String, _ value: Double, minus: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.note).foregroundStyle(.soft)
             HStack(spacing: 4) {
-                if minus { Text("−").foregroundStyle(.tertiary) }
+                if minus { Text("−").foregroundStyle(.faint) }
                 MoneyText(value: value)
             }
-            .font(.system(size: 20, weight: .regular))
+            .font(.figure(20))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
@@ -948,32 +986,38 @@ struct AccountRow: View {
         HStack(spacing: 12) {
             AccountAvatar(account: account, size: nested ? 30 : 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).font(nested ? .subheadline : .body)
+                Text(account.name).font(nested ? .nestedName : .body)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.note)
+                        .foregroundStyle(.soft)
+                        #if os(iOS)
+                        .lineLimit(2)
+                        #else
                         .lineLimit(1)
+                        #endif
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 if account.category.isLiability && !hasAmount {
-                    Text("本期無帳單").foregroundStyle(.secondary)
+                    Text("本期無帳單").foregroundStyle(.soft)
                 } else {
                     // 負債顯示為正的應繳金額；退款（溢繳）用「退款」標籤，跟其他地方一致
                     if account.category.isLiability {
                         OwedAmount(owed: -value)
-                            .font(nested ? .subheadline : .body.weight(.medium))
-                            .foregroundStyle(nested ? .secondary : .primary)
+                            .font(nested ? .nestedAmount : .body.weight(.medium))
+                            .foregroundStyle(nested ? Color.nestedInk : Color.primary)
                     } else if nested {
-                        MoneyText(value: value).font(.subheadline).foregroundStyle(.secondary)
+                        MoneyText(value: value).font(.nestedAmount).foregroundStyle(Color.nestedInk)
                     } else {
                         MoneyText(value: value).fontWeight(.medium)
                     }
                 }
-                change.font(.caption)
+                change.font(.note)
             }
+            .lineLimit(1)
+            .fixedSize()
         }
         .padding(.vertical, 3)
     }
@@ -1005,9 +1049,9 @@ struct AccountRow: View {
             let now = store.value(of: account, in: snapshot)
             let old = store.value(of: account, in: previous)
             if abs(now - old) < 1 {
-                Text("持平").foregroundStyle(.tertiary)
+                Text("持平").foregroundStyle(.faint)
             } else if abs(old) < 1 {
-                Text("新增").foregroundStyle(.secondary)
+                Text("新增").foregroundStyle(.soft)
             } else if account.category.isLiability {
                 // 帳單變多不是「漲」，用中性色顯示應繳金額的變化。
                 // 有退款（負數）時百分比沒意義，改顯示差額
@@ -1015,7 +1059,7 @@ struct AccountRow: View {
                 Text("\(owed > owedBefore ? "▲" : "▼") " + (owed > 0 && owedBefore > 0
                      ? abs((owed - owedBefore) / owedBefore).formatted(.percent.precision(.fractionLength(1)))
                      : Fmt.money(abs(owed - owedBefore), .twd)))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.soft)
                     .monospacedDigit()
             } else {
                 DeltaText(delta: now - old, base: old, showPercentOnly: true)
@@ -1072,43 +1116,52 @@ struct AccountDetailView: View {
                         // 會隨市場變動的帳戶顯示即時估值，和下方持股的即時股價一致
                         if let shown = (store.isMarketLinked(account) ? store.liveSnapshot : nil) ?? store.latest {
                             MoneyText(value: abs(store.value(of: account, in: shown)))
-                                .font(.system(size: 30, weight: .regular))
-                            if account.currency != .twd || account.valuation != .balance {
+                                .font(.figure(30))
+                            if account.currency != .twd {
                                 MoneyText(value: store.nativeValue(of: account, in: shown) ?? 0, currency: account.currency)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.soft)
                             }
                             if shown.id == PortfolioStore.liveSnapshotID {
+                                #if os(iOS)
+                                Text("即時估值").font(.note).foregroundStyle(Color.textGreen)
+                                #else
                                 Label("即時估值", systemImage: "antenna.radiowaves.left.and.right")
-                                    .font(.caption).foregroundStyle(.green)
+                                    .font(.note).foregroundStyle(Color.textGreen)
+                                #endif
                             }
                         }
                         if account.isArchived {
-                            Label("已封存", systemImage: "archivebox").font(.caption).foregroundStyle(.secondary)
+                            Label("已封存", systemImage: "archivebox").font(.note).foregroundStyle(.soft)
                         }
                     }
                 }
                 .padding(.vertical, 6)
+                #if os(iOS)
+                .listRowSeparator(.hidden)
+                #endif
 
                 if rows.count > 1 {
-                    Chart(rows.reversed()) { r in
+                    Chart(chartRows) { r in
                         LineMark(x: .value("日期", r.date), y: .value("金額", r.value))
                             .interpolationMethod(.monotone)
                             .foregroundStyle(account.category.tint)
-                        PointMark(x: .value("日期", r.date), y: .value("金額", r.value))
-                            .foregroundStyle(account.category.tint)
+                        if chartRows.count <= ChartStyle.maxDots || r.id == PortfolioStore.liveSnapshotID {
+                            PointMark(x: .value("日期", r.date), y: .value("金額", r.value))
+                                .foregroundStyle(account.category.tint)
+                        }
                     }
                     .chartYScale(domain: yDomain)
                     .chartXScale(range: .plotDimension(padding: 20))
                     .chartXAxis {
-                        AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                        AxisMarks(values: .automatic(desiredCount: AxisText.dateCount)) { v in
                             AxisGridLine()
-                            AxisValueLabel(format: .dateTime.month(.defaultDigits).day(), anchor: .top)
+                            AxisValueLabel(anchor: .top) { if let d = v.as(Date.self) { AxisText(d.formatted(.dateTime.month(.defaultDigits).day())) } }
                         }
                     }
                     .chartYAxis {
                         AxisMarks { v in
                             AxisGridLine()
-                            AxisValueLabel { if let d = v.as(Double.self) { Text(store.hideAmounts ? "" : Fmt.wan(d)) } }
+                            AxisValueLabel { if let d = v.as(Double.self) { AxisText(store.hideAmounts ? "" : Fmt.wan(d)) } }
                         }
                     }
                     .frame(height: 180)
@@ -1130,7 +1183,7 @@ struct AccountDetailView: View {
                 }
             } header: {
                 HStack {
-                    Text(account.category.isLiability ? "帳單紀錄" : "紀錄")
+                    Text(account.category.isLiability ? "帳單紀錄" : "紀錄").foregroundStyle(.soft)
                     Spacer()
                     // 輸入金額放在標題列右邊，不佔一整列
                     if store.canEdit, !account.isPortfolio, !account.isArchived, store.latest != nil {
@@ -1159,7 +1212,9 @@ struct AccountDetailView: View {
                 }
             }
         }
+        .phoneList()
         .navigationTitle(account.name)
+        .compactTitle()
         .toolbar {
             if store.canEdit {
                 ToolbarItem(placement: .primaryAction) {
@@ -1178,9 +1233,21 @@ struct AccountDetailView: View {
         }
     }
 
+    /// 圖表的點，由舊到新。手機接上即時估值，線的終點才會和上面的大數字一致
+    private var chartRows: [Row] {
+        var r = Array(rows.reversed())
+        #if os(iOS)
+        if store.isMarketLinked(current), let live = store.liveSnapshot, live.amounts[account.id] != nil || current.isPortfolio {
+            r.append(Row(id: live.id, date: live.date, amount: nil, value: abs(store.value(of: current, in: live)),
+                         delta: nil, amountDelta: nil))
+        }
+        #endif
+        return r
+    }
+
     /// 圖表的 Y 軸：上下各留一點空間，不從 0 開始，變化才看得出來
     private var yDomain: ClosedRange<Double> {
-        let values = rows.map(\.value)
+        let values = chartRows.map(\.value)
         let lo = values.min() ?? 0, hi = values.max() ?? 1
         let pad = max((hi - lo) * 0.2, hi * 0.01, 1)
         return max(lo - pad, 0)...(hi + pad)
@@ -1204,26 +1271,26 @@ struct AccountDetailView: View {
                         // 數量有變才標出來：是轉入轉出，不是價格漲跌，所以用中性色
                         if let d = r.amountDelta, abs(d) >= 0.01 {
                             Text((d > 0 ? "+" : "−") + Fmt.number(abs(d), digits: 0...2))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.faint)
                         }
                     }
-                    .font(.caption)
+                    .font(.note)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.soft)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
                 if account.category.isLiability && (r.amount ?? 0) == 0 {
-                    Text("無帳單").foregroundStyle(.secondary)
+                    Text("無帳單").foregroundStyle(.soft)
                 } else {
                     MoneyText(value: r.value)
                 }
                 if let d = r.delta, abs(d) >= 1 {
                     if account.category.isLiability {
-                        Text(Fmt.signedMoney(d, .twd)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Text(Fmt.signedMoney(d, .twd)).font(.note).monospacedDigit().foregroundStyle(.soft)
                     } else {
-                        DeltaText(delta: d, base: r.value - d, showPercentOnly: true).font(.caption)
+                        DeltaText(delta: d, base: r.value - d, showPercentOnly: true).font(.note)
                     }
                 }
             }
@@ -1294,7 +1361,7 @@ struct AmountEditor: View {
                             #endif
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
-                        Text(account.inputUnit).foregroundStyle(.secondary)
+                        Text(account.inputUnit).foregroundStyle(.soft)
                     }
                 } header: {
                     if let d = record?.date {
@@ -1588,7 +1655,7 @@ struct AccountEditor: View {
                                 .multilineTextAlignment(.trailing)
                                 .monospacedDigit()
                                 .frame(maxWidth: 140)
-                            Text(currency.rawValue).foregroundStyle(.secondary)
+                            Text(currency.rawValue).foregroundStyle(.soft)
                         }
                         Toggle("目前還不需繳費", isOn: $loanHasStart)
                         if loanHasStart {
@@ -1620,7 +1687,7 @@ struct AccountEditor: View {
                                     Text("和同一間銀行的卡共用日期")
                                     if !bankMates.isEmpty {
                                         Text("一起設定：" + bankMates.map(\.name).joined(separator: "、"))
-                                            .font(.caption).foregroundStyle(.secondary)
+                                            .font(.note).foregroundStyle(.soft)
                                     }
                                 }
                             }
@@ -1632,7 +1699,7 @@ struct AccountEditor: View {
                                 Text("自動扣款")
                                 Text(autoDebit ? "從銀行帳戶自動扣，每期都不用另外處理"
                                                : "沒有自動扣款：每期要在繳費日前設定預約轉帳，總覽會提醒")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.note).foregroundStyle(.soft)
                             }
                         }
                     } header: {
@@ -1777,8 +1844,8 @@ struct AccountEditor: View {
                        displayedComponents: .date)
             if rolledKinds.contains(kind), value == (kind == .due ? initialDueDate : initialStatementDate) {
                 Label("已經是下個月了，日期先帶到同一天，請確認是否正確", systemImage: "exclamationmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(.note)
+                    .foregroundStyle(Color.textOrange)
             }
         }
     }
