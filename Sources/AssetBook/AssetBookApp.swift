@@ -97,8 +97,10 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var store = store
-        navigation
+        content
         .background { categoryShortcuts }
+        // 手機只能看，用不到這些；而且外層掛了 fileImporter，裡面選資料夾的就打不開
+        #if os(macOS)
         .sheet(isPresented: $store.isUpdating, onDismiss: { store.isUpdatingTodayOnly = false }) {
             UpdateSheet(base: store.latest, accounts: store.activeAccounts, todayOnly: store.isUpdatingTodayOnly)
                 .environment(\.portfolio, store)
@@ -139,6 +141,7 @@ struct RootView: View {
         } message: {
             Text("目前的資料會先自動備份到 backups 資料夾。")
         }
+        #endif
         .alert("AssetBook", isPresented: .init(get: { store.alertMessage != nil }, set: { if !$0 { store.alertMessage = nil } })) {
             Button("好") { store.alertMessage = nil }
         } message: {
@@ -147,6 +150,8 @@ struct RootView: View {
     }
 
     #if os(macOS)
+    private var content: some View { navigation }
+
     /// Mac：原生雙欄側邊欄，右側依選取整個換成對應的頁面。
     /// 不用 TabView 的 sidebarAdaptable：它在分頁之間共用底層列表，
     /// 各分頁的列表結構不同時，切換幾次就會卡住。
@@ -190,6 +195,25 @@ struct RootView: View {
         }
     }
     #else
+    @Environment(\.scenePhase) private var scenePhase
+    private var sync: PhoneSync { .shared }
+
+    @ViewBuilder private var content: some View {
+        Group {
+            if sync.isLinked || !store.snapshots.isEmpty { navigation } else { ConnectView() }
+        }
+        // 打開 App、從背景回來時讀一次，開著的時候每分鐘再看一次有沒有新的
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await sync.refresh(store: store)
+                // 剛換成新的資料：持股可能不一樣，重抓一次報價
+                if store.liveUpdatedAt != nil, store.liveBaseID == nil { await store.refreshLive() }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
     /// iPhone：底部分頁；iPad：可收合的側邊欄
     private var navigation: some View {
         TabView(selection: $tab) {
@@ -206,7 +230,7 @@ struct RootView: View {
                     .environment(\.portfolio, store)
             }
             Tab("設定", systemImage: "gearshape", value: .settings) {
-                NavigationStack { SettingsView() }
+                NavigationStack { PhoneSettingsView() }
                     .environment(\.portfolio, store)
             }
         }
@@ -344,6 +368,10 @@ struct SettingsView: View {
                 Text("\(Image(systemName: "chart.line.uptrend.xyaxis")) 估算：沒記錄的日子，餘額沿用最近一次記錄，股價和匯率用當天的。只出現在走勢圖和歷史紀錄，不影響紀錄、比較與匯出；那天記錄後就會取代它。\n匯率、幣價與股價：Yahoo Finance，無法連線時改用 ExchangeRate-API、CoinGecko、證交所、CNBC。只會下載報價，不會送出任何個人資料。")
             }
 
+            #if os(macOS)
+            PhoneSyncSection(store: store)
+            #endif
+
             Section {
                 LabeledContent {
                     Button("複製") { store.copySheetToClipboard() }
@@ -410,7 +438,7 @@ struct SettingsView: View {
 }
 
 /// 設定列：彩色小圖示＋標題＋說明，仿「系統設定」
-private struct SettingsRow: View {
+struct SettingsRow: View {
     let title: String
     let symbol: String
     let color: Color

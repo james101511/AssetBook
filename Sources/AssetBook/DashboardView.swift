@@ -28,15 +28,23 @@ struct DashboardView: View {
                 ContentUnavailableView {
                     Label("還沒有任何紀錄", systemImage: "tray")
                 } description: {
-                    Text("新增帳戶後，按「更新資產」記下第一筆數字。")
+                    Text(store.canEdit ? "新增帳戶後，按「更新資產」記下第一筆數字。" : "在 Mac 上記下第一筆後，這裡就會出現。")
                 } actions: {
-                    Button("更新資產") { store.isUpdating = true }
-                        .buttonStyle(.borderedProminent)
+                    if store.canEdit {
+                        Button("更新資產") { store.isUpdating = true }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
         }
         .background(Color.groupedBackground)
         .navigationTitle("總覽")
+        #if os(iOS)
+        .refreshable {
+            await PhoneSync.shared.refresh(store: store)
+            await store.refreshLive()
+        }
+        #endif
         // 切回總覽時，資料還新就不重抓；存了新紀錄或超過 5 分鐘才更新
         .task(id: store.latest?.id) {
             if store.isLiveStale || store.liveBaseID != store.latest?.id { await store.refreshLive() }
@@ -134,7 +142,7 @@ private struct NetWorthCard: View {
                 .font(.system(size: 48, weight: .regular))
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
-                HStack(spacing: 8) {
+                AdaptiveRow {
                     if let selected, let first = pts.first {
                         // 拖曳中：和區間起點比較
                         DeltaBadge(delta: selected.value - first.value, base: first.value)
@@ -149,7 +157,7 @@ private struct NetWorthCard: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
+                } trailing: {
                     staleReminder
                 }
                 .font(.subheadline)
@@ -247,7 +255,11 @@ private struct NetWorthCard: View {
     /// 超過 7 天沒記錄才出現
     @ViewBuilder private var staleReminder: some View {
         let days = store.daysSinceLastUpdate ?? 0
-        if days >= 7 {
+        if days >= 7, !store.canEdit {
+            Label("\(days) 天沒記錄", systemImage: "clock")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+        } else if days >= 7 {
             Button {
                 store.isUpdating = true
             } label: {
@@ -1137,6 +1149,7 @@ private struct UpcomingBillsCard: View {
 
     /// 點一列可以確認或改日期（遇到假日不同天）
     private func row(_ e: BillEvent) -> some View {
+        if !store.canEdit { return AnyView(rowContent(e)) }
         if e.account.isLoan {
             // 貸款每月固定日期扣款，日期不用確認；點一下設定預約轉帳到哪天、轉入哪個帳戶
             return AnyView(Button {

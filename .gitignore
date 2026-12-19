@@ -6,3 +6,6 @@ build/
 # 個人資料存在 ~/Library/Application Support/AssetBook，不在 repo 內
 *.json
 !Package.resolved
+!iOS/Assets.xcassets/**/*.json
+# 每個人自己的簽章設定
+iOS/Signing.local.xcconfig

@@ -344,6 +344,28 @@ struct DeltaText: View {
     }
 }
 
+/// 左右各一塊；放不下（手機）時改成上下兩行，文字才不會被折得很碎
+struct AdaptiveRow<Leading: View, Trailing: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: spacing) {
+                leading
+                Spacer(minLength: 0)
+                trailing
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: spacing) { leading }
+                HStack(spacing: spacing) { trailing }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 // MARK: - 卡片
 
 struct Card<Content: View>: View {
@@ -384,12 +406,14 @@ private struct TitleOnlyIfNoIcon: LabelStyle {
 struct UpdateToolbarButton: View {
     let store: PortfolioStore
     var body: some View {
-        Button {
-            store.isUpdating = true
-        } label: {
-            Label("更新資產", systemImage: "square.and.pencil")
+        if store.canEdit {
+            Button {
+                store.isUpdating = true
+            } label: {
+                Label("更新資產", systemImage: "square.and.pencil")
+            }
+            .help("輸入最新的餘額與報價（⌘U）")
         }
-        .help("輸入最新的餘額與報價（⌘U）")
     }
 }
 

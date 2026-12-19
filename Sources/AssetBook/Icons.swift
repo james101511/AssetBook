@@ -230,6 +230,13 @@ final class IconLoader {
         revision += 1
     }
 
+    /// 磁碟上的圖示換過了（例如從 Mac 同步過來），重新載入
+    func reload() {
+        memory = [:]
+        failed = []
+        revision += 1
+    }
+
     /// 清除所有下載的圖示（保留自訂圖片）
     func clearDownloaded() {
         let files = (try? FileManager.default.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []

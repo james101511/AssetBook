@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](#assetbook-資產簿-繁體中文)
 
-A native Mac app that replaces the "add a new column to a spreadsheet every week" routine. Log your bank accounts, stocks, crypto and credit cards, let the app fill in exchange rates and prices, and watch your net worth over time. Everything is stored on your own computer: no account, no upload.
+A native Mac app that replaces the "add a new column to a spreadsheet every week" routine. Log your bank accounts, stocks, crypto and credit cards, let the app fill in exchange rates and prices, and watch your net worth over time. Everything is stored on your own computer: no account, no upload. (Optional: sync a view-only copy to your iPhone through your own iCloud Drive, off by default.)
 
 > There is also SwiftUI code for iPhone / iPad. It needs Xcode to build; see the bottom of this page.
 
@@ -122,17 +122,19 @@ Sources/AssetBook/
 - Set the `ASSETBOOK_DATA_DIR` environment variable to use another data folder when testing, so your real data stays untouched.
 - `swift run` gives a quick preview on a Mac.
 
-### Build in Xcode (iOS + macOS)
+### iPhone app (view only)
 
-1. Install Xcode 16 or later.
-2. File › New › Project › **Multiplatform › App**, named `AssetBook`.
-3. Delete the generated `ContentView.swift` and `AssetBookApp.swift`.
-4. Drag all `.swift` files in `Sources/AssetBook/` into the project (check Copy items).
-5. Set the deployment target to iOS 18 / macOS 15, then run on an iPhone simulator or My Mac.
+The iPhone app shows the data from your Mac and cannot change it. There is no server: the Mac puts a copy in your own iCloud Drive and the phone reads it.
+
+1. Open `iOS/AssetBook.xcodeproj` in Xcode 16 or later and run it on a simulator.
+2. For a real phone, create `iOS/Signing.local.xcconfig` (ignored by git) with your own `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`. A free Apple account works, but the app expires after 7 days and has to be installed again.
+3. On the Mac: Settings › **Sync to iPhone** (off by default). This puts a copy in iCloud Drive › `AssetBook`.
+4. On the phone: choose that `AssetBook` folder once.
+
+`PortfolioStore.canEdit` is false on iOS, so the store itself ignores changes. Sync code is in `PhoneSync.swift`.
 
 ## Ideas for later
 
-- iCloud sync for iPhone (SwiftData).
 - Import the CSV from your old spreadsheet.
 - A desktop widget showing net worth.
 
@@ -140,7 +142,7 @@ Sources/AssetBook/
 
 ## AssetBook 資產簿 (繁體中文)
 
-把「每週在試算表新增一欄、手動 key 數字」的流程，換成一個原生的 Mac App：記下每週的銀行、股票、加密貨幣與信用卡，自動帶入匯率和股價，看淨資產怎麼變化。資料全部存在你自己的電腦上，沒有帳號、不上傳。
+把「每週在試算表新增一欄、手動 key 數字」的流程，換成一個原生的 Mac App：記下每週的銀行、股票、加密貨幣與信用卡，自動帶入匯率和股價，看淨資產怎麼變化。資料全部存在你自己的電腦上，沒有帳號、不上傳。（可以另外打開「同步到 iPhone」，透過你自己的 iCloud 雲碟在手機上查看，預設關閉。）
 
 > 另外也有 iPhone / iPad 版本的程式碼（SwiftUI），需要用 Xcode 建置，見最下面。
 
@@ -260,16 +262,18 @@ Sources/AssetBook/
 - 測試時可設定環境變數 `ASSETBOOK_DATA_DIR` 指定其他資料夾，避免動到真實資料。
 - `swift run` 可以在 Mac 上快速預覽。
 
-### 在 Xcode 建置（iOS + macOS）
+### iPhone 版（只能看）
 
-1. 安裝 Xcode 16 以上。
-2. File › New › Project › **Multiplatform › App**，名稱 `AssetBook`。
-3. 刪除 Xcode 產生的 `ContentView.swift` 與 `AssetBookApp.swift`。
-4. 把 `Sources/AssetBook/` 裡所有 `.swift` 拖進專案（勾選 Copy items）。
-5. Deployment target 設為 iOS 18 / macOS 15，選 iPhone 模擬器或 My Mac 執行。
+iPhone 版顯示 Mac 上的資料，不能修改。不需要伺服器：Mac 放一份到你自己的 iCloud 雲碟，手機去讀。
+
+1. 用 Xcode 16 以上打開 `iOS/AssetBook.xcodeproj`，選模擬器執行。
+2. 要裝到手機，先建立 `iOS/Signing.local.xcconfig`（不會進 git），填自己的 `DEVELOPMENT_TEAM` 和 `PRODUCT_BUNDLE_IDENTIFIER`。免費的 Apple 帳號也可以，但 App 每 7 天會過期，要重裝。
+3. Mac：設定 › **同步到 iPhone**（預設關閉），會放一份到 iCloud 雲碟的 `AssetBook` 資料夾。
+4. 手機：第一次打開時選那個 `AssetBook` 資料夾，之後會記住。
+
+iOS 上 `PortfolioStore.canEdit` 是 false，資料層本身就不接受修改。同步的程式在 `PhoneSync.swift`。
 
 ## 之後可能做的
 
-- iPhone 版加上 iCloud 同步（SwiftData）。
 - 匯入原本試算表的 CSV。
 - 桌面小工具顯示淨資產。

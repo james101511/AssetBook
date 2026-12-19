@@ -35,7 +35,9 @@ struct AccountsView: View {
         .navigationDestination(for: Account.self) { AccountDetailView(account: $0) }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let cat = filter.category {
+                if !store.canEdit {
+                    PrivacyToolbarButton(store: store)
+                } else if let cat = filter.category {
                     Button { adding = cat } label: { Label(cat.addTitle, systemImage: "plus") }
                         .help(cat.addTitle)
                 } else {
@@ -120,7 +122,7 @@ struct AccountsView: View {
                     }
                 }
 
-                Text("點分類查看帳戶明細，⌘1–⌘5 快速切換")
+                Text(store.canEdit ? "點分類查看帳戶明細，⌘1–⌘5 快速切換" : "點分類查看帳戶明細")
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
 
@@ -141,8 +143,10 @@ struct AccountsView: View {
                             Label("已封存（\(store.archivedAccounts.count)）", systemImage: "archivebox")
                                 .foregroundStyle(.secondary)
                         }
-                        Text("封存的帳戶不會出現在更新畫面，過去的紀錄會保留，淨資產歷史不受影響。")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if store.canEdit {
+                            Text("封存的帳戶不會出現在更新畫面，過去的紀錄會保留，淨資產歷史不受影響。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -171,20 +175,16 @@ struct AccountsView: View {
                     LiabilityGroupRow(group: g, accounts: group, snapshot: latest, previous: prev)
                     accountRows(group, latest: latest, prev: prev, indent: 48)
                 }
-                Button {
-                    adding = cat
-                } label: {
-                    Label(cat.addTitle, systemImage: "plus.circle.fill")
-                        .foregroundStyle(cat.tint)
-                }
-                .buttonStyle(.borderless)
+                addButton(cat)
             } header: {
                 if let prev {
                     Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
                         .textCase(nil)
                 }
             } footer: {
-                Text("這期沒有帳單的卡，在「更新資產」時按「無帳單」即可，不必刪除。種類可在帳戶編輯裡改。")
+                if store.canEdit {
+                    Text("這期沒有帳單的卡，在「更新資產」時按「無帳單」即可，不必刪除。種類可在帳戶編輯裡改。")
+                }
             }
         } else if cat == .cash, !items.isEmpty {
             // 現金與存款分成子分類（銀行、交易所與穩定幣、現鈔與儲值）：
@@ -208,13 +208,7 @@ struct AccountsView: View {
                         accountRows(group, latest: latest, prev: prev, indent: 48)
                     }
                 }
-                Button {
-                    adding = cat
-                } label: {
-                    Label(cat.addTitle, systemImage: "plus.circle.fill")
-                        .foregroundStyle(cat.tint)
-                }
-                .buttonStyle(.borderless)
+                addButton(cat)
             } header: {
                 HStack {
                     if let prev {
@@ -237,28 +231,34 @@ struct AccountsView: View {
                         .foregroundStyle(.secondary)
                 }
                 accountRows(items, latest: latest, prev: prev)
-                if cat == .stocks {
+                if cat == .stocks, store.canEdit {
                     ConvertToPortfolioPrompt(accounts: items.filter { !$0.isPortfolio })
                 }
-                Button {
-                    adding = cat
-                } label: {
-                    Label(cat.addTitle, systemImage: "plus.circle.fill")
-                        .foregroundStyle(cat.tint)
-                }
-                .buttonStyle(.borderless)
+                addButton(cat)
             } header: {
                 if let prev {
                     Text("右側漲跌為與 \(prev.date.formatted(.dateTime.month(.defaultDigits).day())) 相比")
                         .textCase(nil)
                 }
             } footer: {
-                if cat.isLiability {
+                if cat.isLiability, store.canEdit {
                     Text("這期沒有帳單的卡，在「更新資產」時按「無帳單」即可，不必刪除。")
                 } else if cat == .stocks, items.contains(where: \.isPortfolio) {
                     Text("持股顯示的是紀錄時的股價；即時股價請看總覽或帳戶明細。")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func addButton(_ cat: AssetCategory) -> some View {
+        if store.canEdit {
+            Button {
+                adding = cat
+            } label: {
+                Label(cat.addTitle, systemImage: "plus.circle.fill")
+                    .foregroundStyle(cat.tint)
+            }
+            .buttonStyle(.borderless)
         }
     }
 
@@ -271,10 +271,12 @@ struct AccountsView: View {
             }
             .contextMenu { actions(for: account) }
             .swipeActions(edge: .trailing) {
-                Button("封存", systemImage: "archivebox") { store.setArchived(account, true) }
-                    .tint(.gray)
-                Button("編輯", systemImage: "pencil") { editing = account }
-                    .tint(.accentColor)
+                if store.canEdit {
+                    Button("封存", systemImage: "archivebox") { store.setArchived(account, true) }
+                        .tint(.gray)
+                    Button("編輯", systemImage: "pencil") { editing = account }
+                        .tint(.accentColor)
+                }
             }
             // 股票帳戶直接展開持股
             if account.isPortfolio {
@@ -288,11 +290,13 @@ struct AccountsView: View {
     }
 
     @ViewBuilder private func actions(for account: Account) -> some View {
-        Button("編輯…", systemImage: "pencil") { editing = account }
-        if account.isArchived {
-            Button("取消封存", systemImage: "tray.and.arrow.up") { store.setArchived(account, false) }
-        } else {
-            Button("封存", systemImage: "archivebox") { store.setArchived(account, true) }
+        if store.canEdit {
+            Button("編輯…", systemImage: "pencil") { editing = account }
+            if account.isArchived {
+                Button("取消封存", systemImage: "tray.and.arrow.up") { store.setArchived(account, false) }
+            } else {
+                Button("封存", systemImage: "archivebox") { store.setArchived(account, true) }
+            }
         }
     }
 }
@@ -352,7 +356,7 @@ private struct CategorySummaryRow: View {
                 .frame(width: 36, height: 36)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
-                Text(category.title).font(.body.weight(.medium))
+                Text(category.title).font(.body.weight(.medium)).lineLimit(1).fixedSize()
                 HStack(spacing: 0) {
                     ForEach(Array(top.enumerated()), id: \.element.id) { i, a in
                         AccountAvatar(account: a, size: 18)
@@ -447,7 +451,7 @@ private struct CategoryOverview: View {
                 CategoryTotalText(category: category, total: total)
             }
             .font(.system(size: 32, weight: .regular))
-            HStack(spacing: 10) {
+            AdaptiveRow(spacing: 10) {
                 if let previous {
                     let old = store.total(category, in: previous)
                     if category.isLiability {
@@ -458,7 +462,7 @@ private struct CategoryOverview: View {
                         Text("較 \(previous.date.formatted(.dateTime.month(.defaultDigits).day()))").foregroundStyle(.secondary)
                     }
                 }
-                Spacer()
+            } trailing: {
                 if !category.isLiability, gross > 0 {
                     Text("佔總資產 \((total / gross).formatted(.percent.precision(.fractionLength(0)))) · \(count) 個帳戶")
                         .foregroundStyle(.secondary)
@@ -591,14 +595,14 @@ private struct CategoryTrend: View {
                 }
                 .frame(height: 180)
 
-                HStack(spacing: 10) {
+                AdaptiveRow(spacing: 10) {
                     Picker("範圍", selection: $range.animation(.snappy)) {
                         ForEach(TrendRange.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    Spacer()
+                } trailing: {
                     // 這個區間的變化：切換範圍時跟著變
                     if let first = pts.first, let last = pts.last {
                         HStack(spacing: 6) {
@@ -797,6 +801,22 @@ private struct PositionLine: View {
 
 // MARK: - 總覽：資產 − 負債 = 淨資產
 
+private struct LegendItem: View, Identifiable {
+    let color: Color
+    let title: String
+    let share: String
+    var id: String { title }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(title).foregroundStyle(.secondary)
+            Text(share).monospacedDigit()
+        }
+        .lineLimit(1)
+    }
+}
+
 private struct BalanceSummary: View {
     @Environment(\.portfolio) private var store
     let snapshot: Snapshot
@@ -862,27 +882,22 @@ private struct BalanceSummary: View {
                 }
                 .frame(height: 6)
 
-                HStack(spacing: 16) {
-                    ForEach(parts, id: \.0) { cat, v in
-                        let value = cat == .cash && debtInCash ? v - debt : v
-                        HStack(spacing: 6) {
-                            Circle().fill(cat.tint).frame(width: 6, height: 6)
-                            Text(cat.title).foregroundStyle(.secondary)
-                            Text((value / shareBase).formatted(.percent.precision(.fractionLength(0))))
-                                .monospacedDigit()
-                        }
-                        .lineLimit(1)
+                let items = parts.map { cat, v in
+                    LegendItem(color: cat.tint, title: cat.title,
+                               share: ((cat == .cash && debtInCash ? v - debt : v) / shareBase)
+                                   .formatted(.percent.precision(.fractionLength(0))))
+                } + (debtInCash ? [LegendItem(color: .debt, title: "負債",
+                                              share: "佔現金 " + (debt / cash).formatted(.percent.precision(.fractionLength(0))))] : [])
+                // 一行放不下（手機）就排成兩欄
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(items) { $0 }
+                        Spacer(minLength: 0)
                     }
-                    if debtInCash {
-                        HStack(spacing: 6) {
-                            Circle().fill(Color.debt).frame(width: 6, height: 6)
-                            Text("負債").foregroundStyle(.secondary)
-                            Text("佔現金 " + (debt / cash).formatted(.percent.precision(.fractionLength(0))))
-                                .monospacedDigit()
-                        }
-                        .lineLimit(1)
+                    LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+                              alignment: .leading, spacing: 8) {
+                        ForEach(items) { $0 }
                     }
-                    Spacer(minLength: 0)
                 }
                 .font(.caption)
             }
@@ -1103,7 +1118,7 @@ struct AccountDetailView: View {
 
             if account.isPortfolio, let latest = store.latest {
                 PositionsSection(account: account, snapshot: latest)
-            } else if account.category == .stocks, !account.isArchived {
+            } else if account.category == .stocks, !account.isArchived, store.canEdit {
                 Section("持股") {
                     ConvertToPortfolioPrompt(accounts: [account])
                 }
@@ -1118,7 +1133,7 @@ struct AccountDetailView: View {
                     Text(account.category.isLiability ? "帳單紀錄" : "紀錄")
                     Spacer()
                     // 輸入金額放在標題列右邊，不佔一整列
-                    if !account.isPortfolio, !account.isArchived, store.latest != nil {
+                    if store.canEdit, !account.isPortfolio, !account.isArchived, store.latest != nil {
                         Button(account.category.isLiability ? "輸入應繳金額" : "輸入金額", systemImage: "square.and.pencil") {
                             editingAmount = true
                         }
@@ -1137,13 +1152,19 @@ struct AccountDetailView: View {
                     if account.isPortfolio { return "持股明細（股數 × 即時股價）" }
                     return account.category.isLiability ? "輸入應繳金額" : "直接輸入餘額"
                 }())
-                NoteField(account: account)
+                if store.canEdit {
+                    NoteField(account: account)
+                } else if !account.note.isEmpty {
+                    LabeledContent("備註", value: account.note)
+                }
             }
         }
         .navigationTitle(account.name)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("編輯") { editing = true }
+            if store.canEdit {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("編輯") { editing = true }
+                }
             }
         }
         .sheet(isPresented: $editing) {

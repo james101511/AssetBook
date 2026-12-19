@@ -51,6 +51,15 @@ final class PortfolioStore {
 
     static let shared = PortfolioStore.load()
 
+    /// 只有 Mac 能改資料。iPhone／iPad 是檢視用：只讀 Mac 同步過來的檔案，
+    /// 這樣就不會有兩邊同時修改、互相蓋掉的問題
+    #if os(macOS)
+    static let canEdit = true
+    #else
+    static let canEdit = false
+    #endif
+    var canEdit: Bool { Self.canEdit }
+
     init(accounts: [Account], snapshots: [Snapshot], autoSnapshots: [Snapshot] = []) {
         self.accounts = accounts
         self.snapshots = snapshots.sorted { $0.date < $1.date }
@@ -61,6 +70,7 @@ final class PortfolioStore {
 
     /// 讀取資料檔；第一次使用時以試算表的三期資料當作初始內容。
     static func load(from persistence: Persistence = .default) -> PortfolioStore {
+        guard canEdit else { return loadReadOnly(from: persistence) }
         let store: PortfolioStore
         var message: String?
         do {
@@ -86,6 +96,32 @@ final class PortfolioStore {
         return store
     }
 
+    /// iPhone：讀上次同步下來的那一份；還沒同步過就是空的
+    private static func loadReadOnly(from persistence: Persistence) -> PortfolioStore {
+        let data = (try? persistence.load()) ?? nil
+        let store = PortfolioStore(accounts: data?.accounts ?? [], snapshots: data?.snapshots ?? [],
+                                   autoSnapshots: data?.autoSnapshots ?? [])
+        // 顯示偏好各裝置自己記，第一次沿用 Mac 的設定
+        let defaults = UserDefaults.standard
+        store.redMeansUp = defaults.object(forKey: "redMeansUp") as? Bool ?? data?.settings.redMeansUp ?? true
+        store.hideAmounts = defaults.object(forKey: "hideAmounts") as? Bool ?? false
+        store.appearance = defaults.string(forKey: "appearance").flatMap(Appearance.init) ?? .system
+        store.persistence = persistence
+        return store
+    }
+
+    /// iPhone：換成剛同步到的資料（nil 表示取消連接，清空）
+    func applySynced(_ data: StoredData?) {
+        accounts = data?.accounts ?? []
+        snapshots = (data?.snapshots ?? []).sorted { $0.date < $1.date }
+        autoSnapshots = (data?.autoSnapshots ?? []).sorted { $0.date < $1.date }
+        if let data, UserDefaults.standard.object(forKey: "redMeansUp") == nil {
+            redMeansUp = data.settings.redMeansUp
+        }
+        // 持股可能變了，下次重新整理要重抓報價
+        liveBaseID = nil
+    }
+
     var dataFileURL: URL? { persistence?.fileURL }
 
     func copySheetToClipboard() {
@@ -109,11 +145,28 @@ final class PortfolioStore {
 
     private func persist(backup: Bool = true) {
         guard let persistence else { return }
+        guard canEdit else {
+            // iPhone 只記顯示偏好，不寫資料檔
+            let defaults = UserDefaults.standard
+            defaults.set(redMeansUp, forKey: "redMeansUp")
+            defaults.set(hideAmounts, forKey: "hideAmounts")
+            defaults.set(appearance.rawValue, forKey: "appearance")
+            return
+        }
         do {
             try persistence.save(storedData, makeBackup: backup)
+            publishToPhone()
         } catch {
             alertMessage = "存檔失敗：\(error.localizedDescription)"
         }
+    }
+
+    /// 放一份到 iCloud 雲碟給 iPhone 看（設定裡打開才會做）
+    func publishToPhone() {
+        #if os(macOS)
+        let data = storedData
+        Task { @MainActor in PhoneSync.shared.publish(data) }
+        #endif
     }
 
     func exportData() throws -> Data {
@@ -122,6 +175,7 @@ final class PortfolioStore {
 
     /// 以匯入的資料取代目前全部資料（取代前會先備份）。
     func importData(_ data: Data) throws {
+        guard canEdit else { return }
         let imported = try Persistence.decoder.decode(StoredData.self, from: data)
         let saved = persistence
         persistence = nil   // 批次修改，最後只存一次
@@ -145,11 +199,13 @@ final class PortfolioStore {
     func isAuto(_ s: Snapshot) -> Bool { autoSnapshots.contains { $0.id == s.id } }
 
     func deleteAuto(_ s: Snapshot) {
+        guard canEdit else { return }
         autoSnapshots.removeAll { $0.id == s.id }
         persist(backup: false)
     }
 
     func clearAutoSnapshots() {
+        guard canEdit else { return }
         autoSnapshots = []
         persist()
     }
@@ -158,7 +214,7 @@ final class PortfolioStore {
     /// 一天只留一個（之後再開 App 會更新成較新的數字）。報價沒抓齊就不存，避免混入舊的報價。
     private func recordAutoSnapshot() {
         let cal = Calendar.current
-        guard autoRecord, let live = liveSnapshot, let latest, !cal.isDateInToday(latest.date),
+        guard canEdit, autoRecord, let live = liveSnapshot, let latest, !cal.isDateInToday(latest.date),
               Quote.allCases.allSatisfy({ liveQuotes[$0] != nil }),
               heldSymbols.allSatisfy({ liveStocks[$0] != nil }) else { return }
         let existing = autoSnapshots.first { cal.isDateInToday($0.date) }
@@ -271,6 +327,7 @@ final class PortfolioStore {
 
     /// 同一天只保留一筆紀錄，再次儲存會覆蓋。
     func save(_ snapshot: Snapshot) {
+        guard canEdit else { return }
         snapshots.removeAll { Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }
         // 同一天有了手動記錄，自動估值點就不需要了
         autoSnapshots.removeAll { Calendar.current.isDate($0.date, inSameDayAs: snapshot.date) }
@@ -284,11 +341,13 @@ final class PortfolioStore {
     }
 
     func delete(_ snapshot: Snapshot) {
+        guard canEdit else { return }
         snapshots.removeAll { $0.id == snapshot.id }
         persist()
     }
 
     func add(_ account: Account) {
+        guard canEdit else { return }
         accounts.append(account)
         persist()
     }
@@ -442,7 +501,7 @@ final class PortfolioStore {
 
     /// 貸款：預約轉帳設定到哪天、轉入哪個帳戶（until 為 nil 表示沒設定）
     func setLoanTransfer(until: Date?, to transferAccount: UUID?, for accountID: UUID) {
-        guard let i = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        guard canEdit, let i = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[i].paymentScheduledUntil = until.map { Calendar.current.startOfDay(for: $0) }
         accounts[i].paymentAccountID = until == nil ? nil : transferAccount
         persist()
@@ -450,7 +509,7 @@ final class PortfolioStore {
 
     /// 設定自動扣款；同銀行共用日期的卡一起改（同一個扣款帳戶）
     func setAutoDebit(_ on: Bool, for accountID: UUID) {
-        guard let base = account(id: accountID) else { return }
+        guard canEdit, let base = account(id: accountID) else { return }
         for member in billGroup(for: base) {
             guard let i = accounts.firstIndex(where: { $0.id == member.id }) else { continue }
             accounts[i].autoDebit = on ? true : nil
@@ -460,6 +519,7 @@ final class PortfolioStore {
 
     /// 勾選或取消這期的「已設定預約轉帳」（外幣是「已換匯」）；只改那個幣別的卡
     func setPaymentDone(_ on: Bool, currency: Currency, for event: BillEvent) {
+        guard canEdit else { return }
         for member in event.accounts where member.currency == currency {
             guard let i = accounts.firstIndex(where: { $0.id == member.id }) else { continue }
             accounts[i].paymentScheduledFor = on ? event.date : nil
@@ -469,7 +529,7 @@ final class PortfolioStore {
 
     /// 確認或修改某一期的結帳日、繳費日（之後的月份會從這天帶入）；同銀行共用日期的卡一起改
     func setBillDate(_ date: Date?, kind: BillEvent.Kind, for accountID: UUID) {
-        guard let base = account(id: accountID) else { return }
+        guard canEdit, let base = account(id: accountID) else { return }
         for member in billGroup(for: base) {
             guard var a = account(id: member.id) else { continue }
             let value = date.map(BillDate.init)
@@ -480,7 +540,7 @@ final class PortfolioStore {
     }
 
     func update(_ account: Account) {
-        guard let i = accounts.firstIndex(where: { $0.id == account.id }) else { return }
+        guard canEdit, let i = accounts.firstIndex(where: { $0.id == account.id }) else { return }
         accounts[i] = account
         persist()
     }
@@ -493,6 +553,7 @@ final class PortfolioStore {
 
     /// 永久刪除帳戶，連同所有紀錄中的金額
     func delete(_ account: Account) {
+        guard canEdit else { return }
         accounts.removeAll { $0.id == account.id }
         for i in snapshots.indices { snapshots[i].amounts[account.id] = nil }
         IconLoader.removeCustom(accountID: account.id)

@@ -68,7 +68,7 @@ struct PositionsSection: View {
         let hasLive = store.liveUpdatedAt != nil
         Section {
             if positions.isEmpty {
-                Text("還沒有持股。按「調整持股」加入股票代號與股數，之後股價變動會自動反映。")
+                Text(store.canEdit ? "還沒有持股。按「調整持股」加入股票代號與股數，之後股價變動會自動反映。" : "還沒有持股。")
                     .foregroundStyle(.secondary)
             }
             ForEach(positions, id: \.symbol) { p in
@@ -102,12 +102,14 @@ struct PositionsSection: View {
                     MoneyText(value: cash, currency: account.currency)
                 }
             }
-            Button {
-                store.isUpdating = true
-            } label: {
-                Label("調整持股", systemImage: "slider.horizontal.3")
+            if store.canEdit {
+                Button {
+                    store.isUpdating = true
+                } label: {
+                    Label("調整持股", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.borderless)
             }
-            .buttonStyle(.borderless)
         } header: {
             HStack {
                 Text("持股")
@@ -116,7 +118,7 @@ struct PositionsSection: View {
                     .textCase(nil)
             }
         } footer: {
-            Text("有買賣時，在「更新資產」裡修改股數；平常不用動。")
+            if store.canEdit { Text("有買賣時，在「更新資產」裡修改股數；平常不用動。") }
         }
     }
 }

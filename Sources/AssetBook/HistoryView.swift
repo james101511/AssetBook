@@ -28,13 +28,13 @@ struct HistoryView: View {
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
-                Menu {
+                if store.canEdit { Menu {
                     Button("複製為試算表", systemImage: "doc.on.clipboard") { store.copySheetToClipboard() }
                     Button("匯出 CSV 檔…", systemImage: "square.and.arrow.down") { store.isExportingSheet = true }
                 } label: {
                     Label("匯出成試算表", systemImage: "tablecells")
                 }
-                .help("匯出所有紀錄，可貼到 Google 試算表")
+                .help("匯出所有紀錄，可貼到 Google 試算表") }
                 UpdateToolbarButton(store: store)
             }
         }
@@ -147,10 +147,12 @@ struct HistoryView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            if auto {
-                                Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(snap) }
-                            } else {
-                                Button("刪除紀錄", systemImage: "trash", role: .destructive) { pendingDelete = snap }
+                            if store.canEdit {
+                                if auto {
+                                    Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(snap) }
+                                } else {
+                                    Button("刪除紀錄", systemImage: "trash", role: .destructive) { pendingDelete = snap }
+                                }
                             }
                         }
                     } else {
@@ -220,17 +222,21 @@ struct HistoryView: View {
                     .padding(.vertical, 2)
                 }
                 .swipeActions {
-                    if auto {
-                        Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(s) }
-                    } else {
-                        Button("刪除", systemImage: "trash", role: .destructive) { pendingDelete = s }
+                    if store.canEdit {
+                        if auto {
+                            Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(s) }
+                        } else {
+                            Button("刪除", systemImage: "trash", role: .destructive) { pendingDelete = s }
+                        }
                     }
                 }
                 .contextMenu {
-                    if auto {
-                        Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(s) }
-                    } else {
-                        Button("刪除紀錄", systemImage: "trash", role: .destructive) { pendingDelete = s }
+                    if store.canEdit {
+                        if auto {
+                            Button("刪除估算", systemImage: "trash", role: .destructive) { store.deleteAuto(s) }
+                        } else {
+                            Button("刪除紀錄", systemImage: "trash", role: .destructive) { pendingDelete = s }
+                        }
                     }
                 }
             }
@@ -249,6 +255,17 @@ private struct DayCell: View {
     /// 這天的結帳日、繳費日
     var bills: [BillEvent] = []
 
+    // 手機的格子很窄：省掉圖示，留空間給數字（估算的日子仍然是灰字、沒有底色）
+    #if os(iOS)
+    private static let padding: CGFloat = 4
+    private var sourceIcon: Text { Text("") }
+    #else
+    private static let padding: CGFloat = 8
+    private var sourceIcon: Text {
+        Text("\(Image(systemName: isAuto ? "chart.line.uptrend.xyaxis" : "pencil")) ").foregroundColor(.secondary)
+    }
+    #endif
+
     var body: some View {
         let isToday = Calendar.current.isDateInToday(day)
         VStack(alignment: .leading, spacing: 4) {
@@ -262,8 +279,7 @@ private struct DayCell: View {
                 let net = store.netWorth(snapshot)
                 Spacer(minLength: 0)
                 // 跟列表一樣：手動記錄前面加筆，App 自己估的加走勢線
-                (Text("\(Image(systemName: isAuto ? "chart.line.uptrend.xyaxis" : "pencil")) ").foregroundColor(.secondary)
-                    + Text(store.hideAmounts ? "••" : Fmt.wan(net)))
+                (sourceIcon + Text(store.hideAmounts ? "••" : Fmt.wan(net)))
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(isAuto ? Color.secondary : Color.primary)
                     .lineLimit(1)
@@ -293,7 +309,7 @@ private struct DayCell: View {
                 }
             }
         }
-        .padding(8)
+        .padding(Self.padding)
         .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
         .background(snapshot == nil || isAuto ? Color.clear : Color.primary.opacity(0.05),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -322,15 +338,17 @@ struct SnapshotDetailView: View {
     @State private var dayEndedAlert = false
 
     /// 只能修改今天的紀錄；過了那天就變成唯讀
-    private var isToday: Bool { Calendar.current.isDate(snapshot.date, inSameDayAs: now) }
+    private var isToday: Bool { store.canEdit && Calendar.current.isDate(snapshot.date, inSameDayAs: now) }
 
     var body: some View {
         let snapshot = current
         let prev = store.snapshot(before: snapshot)
         List {
-            Section {
-                if store.isAuto(snapshot) { estimateNotice(snapshot) }
-                editNotice
+            if store.canEdit || store.isAuto(snapshot) {
+                Section {
+                    if store.isAuto(snapshot) { estimateNotice(snapshot) }
+                    if store.canEdit { editNotice }
+                }
             }
 
             Section {
@@ -388,18 +406,20 @@ struct SnapshotDetailView: View {
         }
         .navigationTitle(snapshot.date.formatted(.dateTime.year().month().day()))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    openUpdateSheet()
-                } label: {
-                    if isToday {
-                        Label("修改", systemImage: "square.and.pencil")
-                    } else {
-                        Label("已鎖定", systemImage: "lock")
+            if store.canEdit {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        openUpdateSheet()
+                    } label: {
+                        if isToday {
+                            Label("修改", systemImage: "square.and.pencil")
+                        } else {
+                            Label("已鎖定", systemImage: "lock")
+                        }
                     }
+                    .disabled(!isToday)
+                    .help(isToday ? "修改今天的紀錄（⌘U）" : "過去的紀錄，只能查看")
                 }
-                .disabled(!isToday)
-                .help(isToday ? "修改今天的紀錄（⌘U）" : "過去的紀錄，只能查看")
             }
         }
         .sheet(item: $editingAccount) { a in
