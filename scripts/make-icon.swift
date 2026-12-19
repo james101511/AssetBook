@@ -1,6 +1,7 @@
 // 產生 App 圖示：
 //   mkdir -p build && swiftc scripts/make-icon.swift -o build/make-icon
 //   build/make-icon build/AppIcon.iconset && iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+//   build/make-icon --ios iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 import AppKit
 
 let background = NSColor(srgbRed: 0x16 / 255, green: 0x18 / 255, blue: 0x1A / 255, alpha: 1)
@@ -89,6 +90,24 @@ func png(pixels: Int, simplified: Bool) -> Data {
     draw(simplified: simplified)
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
+}
+
+/// iPhone：1024×1024 填滿、不透明，圓角由系統裁切
+func iosPNG() -> Data {
+    let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.translateBy(x: 0, y: 1024)
+    context.scaleBy(x: 10.24, y: -10.24)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    draw(simplified: false)
+    NSGraphicsContext.current = nil
+    return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+}
+
+if CommandLine.arguments[1] == "--ios" {
+    try! iosPNG().write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+    exit(0)
 }
 
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
