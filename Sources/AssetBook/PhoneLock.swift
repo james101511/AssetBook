@@ -13,6 +13,12 @@ final class PhoneLock {
     /// 手機沒設密碼就沒有東西可以驗證，這時不鎖，免得打不開
     private(set) var isAvailable = PhoneLock.canAuthenticate()
 
+    /// 已經開始驗證（或不用驗證）：可以在遮罩後面先把畫面準備好。
+    /// 冷啟動時先跳 Face ID 再畫內容，掃臉的同時載入，不會一個等一個
+    private(set) var canPrepareContent = false
+    /// 剛通過驗證，系統的 Face ID 畫面還在收起來：這段時間 App 還不算回到前景，但不用再遮
+    private(set) var justUnlocked = false
+
     @ObservationIgnored private var isAuthenticating = false
     /// 每次鎖上只自動跳一次驗證；取消後改由使用者按按鈕，不會一直跳
     @ObservationIgnored private var didPrompt = false
@@ -21,6 +27,7 @@ final class PhoneLock {
 
     private init() {
         isLocked = (UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true) && Self.canAuthenticate()
+        canPrepareContent = !isLocked
     }
 
     private static func canAuthenticate() -> Bool {
@@ -42,24 +49,30 @@ final class PhoneLock {
         isAvailable = Self.canAuthenticate()
         guard isEnabled, isAvailable else { return }
         isLocked = true
+        justUnlocked = false
         didPrompt = false
     }
 
-    func promptIfNeeded() async {
-        isAvailable = Self.canAuthenticate()
-        guard isLocked, !didPrompt else { return }
+    func becameActive() async {
+        justUnlocked = false
+        guard isLocked else { canPrepareContent = true; return }
+        guard !didPrompt else { return }
         await unlock()
     }
 
     func unlock() async {
         guard isLocked, !isAuthenticating else { return }
         didPrompt = true
-        if await authenticate("打開資產簿") { isLocked = false }
+        if await authenticate("打開資產簿") {
+            justUnlocked = true
+            isLocked = false
+        }
     }
 
     /// 開關都要先驗證，別人拿到已解鎖的手機也不能直接關掉
     func setEnabled(_ on: Bool) async {
         guard on != isEnabled, await authenticate(on ? "開啟上鎖" : "關閉上鎖") else { return }
+        justUnlocked = true
         isEnabled = on
         UserDefaults.standard.set(on, forKey: Self.key)
     }
@@ -68,7 +81,11 @@ final class PhoneLock {
         guard !isAuthenticating else { return false }
         isAuthenticating = true
         defer { isAuthenticating = false }
-        return (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+        async let result = LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        // 讓 Face ID 先跳出來，再開始畫後面的內容
+        try? await Task.sleep(for: .milliseconds(50))
+        canPrepareContent = true
+        return (try? await result) ?? false
     }
 }
 
@@ -78,8 +95,10 @@ private struct PhoneLockModifier: ViewModifier {
     private var lock: PhoneLock { .shared }
 
     func body(content: Content) -> some View {
-        let covered = lock.isLocked || (lock.isEnabled && lock.isAvailable && scenePhase != .active)
-        content
+        let covered = lock.isLocked || (lock.isEnabled && lock.isAvailable && scenePhase != .active && !lock.justUnlocked)
+        Group {
+            if lock.canPrepareContent { content } else { Color.groupedBackground.ignoresSafeArea() }
+        }
             .accessibilityHidden(covered)
             .allowsHitTesting(!covered)
             .overlay {
@@ -103,7 +122,7 @@ private struct PhoneLockModifier: ViewModifier {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
                 case .background: lock.lock()
-                case .active: Task { await lock.promptIfNeeded() }
+                case .active: Task { await lock.becameActive() }
                 default: break
                 }
             }
